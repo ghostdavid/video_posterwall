@@ -2,10 +2,10 @@
 
 ## 概况与交付
 
-- 本项目是 Python/PySide6 `video_posterwall` 的 Go + Wails 迁移版，原项目目录只读；开发和构建只在本目录进行。
-- 当前版本 `v2.0.0`，统一由 `internal/core/models.go` 的 `AppVersion` 提供，并同步 `wails.json` 输出文件名与产品版本，以及 `build/windows/info.json` 文件版本；Windows 版本资源使用中性键 `0000`，并显式设置固定及字符串形式的文件/产品版本。
-- Windows 11 64 位桌面程序，Go 后端 + Wails 2 + WebView2 + 原生 JavaScript/CSS 前端；不依赖 Python、Qt、ffprobe 或 FFmpeg。
-- 公开产物为 `build/bin/video_posterwall-v2.0.0.exe`；本地交付为 `.local/dist/video_posterwall-v2.0.0/video_posterwall-v2.0.0.exe`。
+- 本项目是 Python/PySide6 `video_posterwall` 的 Go 迁移版，原项目目录只读；开发和构建只在本目录进行。GUI 已从 Wails 改为 MyGo 原生 UI。
+- 当前版本 `v2.0.0`，统一由 `internal/core/models.go` 的 `AppVersion` 提供，并同步 `mygo.json` 的 `version` 与 `build/windows/info.json`；Windows 版本资源使用中性键 `0000`，显式设置固定及字符串形式的四位文件/产品版本。
+- Windows 11 64 位桌面程序，Go 后端 + MyGo 0.11.1 原生 UI（Direct3D 11）；不依赖 Python、Qt、ffprobe、FFmpeg、Node.js 或 WebView2。
+- 日常只构建并交付本地署名版 `.local/dist/video_posterwall-v2.0.0/video_posterwall-v2.0.0.exe`；公开构建能力保留，但除非用户明确要求，不生成公开产物。
 - 项目使用 CC BY-NC-SA 4.0，正式条款见 `LICENSE`。
 
 ## 媒体与元数据安全
@@ -22,20 +22,22 @@
 
 ## 架构与工作流
 
-- `app.go` 管理当前专辑、设置、串行后台任务、进度、日志和 Wails 绑定；执行写盘时快照不序列化正在变化的专辑。
+- `app.go` 管理当前专辑、设置、串行后台任务、进度和日志，通过缓冲通知通道触发原生窗口重绘；执行写盘时快照不包含正在变化的专辑。
+- `main.go` 负责 MyGo 窗口和生命周期；`native_*.go` 分别实现布局、表格/详情、操作、模态确认、系统文件选择器和封面预览。
 - `internal/core/scanner.go` 负责只读配对与原名恢复；`nfo.go/xmltree.go` 合并 NFO、保留未知字段和稳定 ID；`planner.go` 计算目标、白名单与冲突；`engine.go` 分阶段执行和撤销。
 - 条目界面操作使用当前扫描的唯一 `Key`，重扫布局保留使用稳定单集 ID 或原名与来源目录，不能依赖易变化列表索引延迟执行。
 - 季数是独立状态；改季和季数变化立即同步，刷新列表不扫描，重新载入才重扫并恢复布局与封面来源。
 - 根/季/单集共享身份规则与旧版一致；根 NFO 是已有身份权威来源，不建立全局 ID 注册表或状态文件。
 - 季封面只保留季目录内 `seasonNN-poster.jpg`；旧季 `poster.jpg` 和根目录旧季封面作为迁移来源。
-- 媒体信息内置 MP4/Matroska/AVI 头解析；图片使用 Go 标准库和 `golang.org/x/image`，无法解码须明确提示。
+- 媒体信息内置 MP4/Matroska/AVI 头解析；图片使用 Go 标准库和 `golang.org/x/image`，无法解码须在原生预览中明确提示。
 - 并发按本机 CPU 自动设置（最高 8），主界面不提供后端、线程数或 GPU 检测设置，不显示版本、技术栈、本机配置或无用提示文案。
-- GPU 指纹通过 WebView2 WebGL2 自动完成 9×8 缩放，失败回退 Go CPU；不得把不可用 GPU 显示为加速成功。
-- 前端保留固定横纵滚动条、黑底日志、可拖动分隔条、二次确认和写盘后自动重扫；系统文件选择器由 Wails 原生对话框提供。
+- MyGo 界面使用 GPU 绘制，但封面指纹固定由 Go CPU 多线程计算；不得把界面绘制或不可用 GPU 显示为指纹加速成功。
+- 原生界面保留可见滚动条、黑底日志、可拖动分隔条、二次确认和写盘后自动重扫；系统文件选择器由 MyGo 原生对话框提供。
 
 ## 构建与署名
 
-- `build_exe.bat --clean` 为公开构建，不读取 `.local/`；`build_exe.bat --local --clean` 读取本目录 `.local/author.txt` 并复制版本化单 EXE 到本地交付目录。
+- 日常只执行 `build_exe.bat --local --clean`，读取本目录 `.local/author.txt` 并复制版本化单 EXE 到本地交付目录，无需构建公开版。只有用户明确要求公开版时才执行 `build_exe.bat --clean`；公开构建不读取 `.local/`。
+- 两种构建均由 `goversioninfo` 生成 Windows 资源，再通过带 `mygo_nowebview` 标签的 `go build` 排除 WebView2；本地构建追加 `local` 标签。原生中间输出为 `build/native/windows-amd64/video_posterwall.exe`，临时 `.syso` 在构建结束后删除。
 - 本地署名只允许 UTF-8 单行或空白；缺失、非法 UTF-8、非空多行或控制字符停止。空白继续构建且界面不显示署名。
 - `author_local.go` 仅在 `local` 构建标签下嵌入 `.local/build/author.txt`；公开源码运行和构建不包含该资源路径。
 - 真实署名、日志、截图和本地包不得提交或公开上传；README 只记录位置、格式、命令和输出路径。

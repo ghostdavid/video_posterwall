@@ -110,6 +110,18 @@ func ComputeFingerprints(album *Album) {
 	wait.Wait()
 }
 
+func LoadImage(path string) (image.Image, error) {
+	payload, _, err := ImageData(path)
+	if err != nil {
+		return nil, err
+	}
+	value, _, err := image.Decode(bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("无法解码图片：%w", err)
+	}
+	return value, nil
+}
+
 func ImageData(path string) ([]byte, string, error) {
 	extension := strings.ToLower(filepath.Ext(path))
 	if !ImageExtensions[extension] {

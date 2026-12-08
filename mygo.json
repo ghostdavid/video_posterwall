@@ -1,0 +1,16 @@
+{
+  "name": "video_posterwall",
+  "slug": "video-posterwall",
+  "identifier": "com.mygo.videoposterwall",
+  "version": "2.0.0",
+  "copyright": "CC BY-NC-SA 4.0",
+  "license": "CC-BY-NC-SA-4.0",
+  "icon": "build/appicon.png",
+  "out": "build/native",
+  "windows": {
+    "displayName": "视频专辑海报墙生成器"
+  },
+  "linux": {
+    "webview": false
+  }
+}

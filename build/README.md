@@ -1,35 +1,9 @@
-# Build Directory
+# 构建目录
 
-The build directory is used to house all the build files and assets for your application. 
+- `appicon.png` 是应用图标的 PNG 源文件，由 `mygo.json` 的 `icon` 引用。
+- `windows/icon.ico` 是发布构建的图标资源。
+- `windows/info.json` 保存四位文件/产品版本及中性 `0000` 字符串键。
+- `windows/app.exe.manifest` 声明 DPI、Windows 兼容性和 UTF-8 活动代码页。
+- `native/` 是原生编译的中间输出目录，`bin/` 保存最终版本化交付文件；两者均由 `.gitignore` 忽略。
 
-The structure is:
-
-* bin - Output directory
-* darwin - macOS specific files
-* windows - Windows specific files
-
-## Mac
-
-The `darwin` directory holds files specific to Mac builds.
-These may be customised and used as part of the build. To return these files to the default state, simply delete them
-and
-build with `wails build`.
-
-The directory contains the following files:
-
-- `Info.plist` - the main plist file used for Mac builds. It is used when building using `wails build`.
-- `Info.dev.plist` - same as the main plist file but used when building using `wails dev`.
-
-## Windows
-
-The `windows` directory contains the manifest and rc files used when building with `wails build`.
-These may be customised for your application. To return these files to the default state, simply delete them and
-build with `wails build`.
-
-- `icon.ico` - The icon used for the application. This is used when building using `wails build`. If you wish to
-  use a different icon, simply replace this file with your own. If it is missing, a new `icon.ico` file
-  will be created using the `appicon.png` file in the build directory.
-- `installer/*` - The files used to create the Windows installer. These are used when building using `wails build`.
-- `info.json` - Application details used for Windows builds. The data here will be used by the Windows installer,
-  as well as the application itself (right click the exe -> properties -> details)
-- `wails.exe.manifest` - The main application manifest file.
+日常构建只需项目根目录的 `build_exe.bat --local --clean`，无需生成公开版。明确需要公开构建时才使用 `build_exe.bat --clean`。构建脚本通过 `goversioninfo` 生成临时 Windows 资源，再执行带 `mygo_nowebview` 标签的 `go build`；本地署名版追加 `local` 标签。临时 `.syso` 在构建结束后删除。

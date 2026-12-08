@@ -373,7 +373,7 @@ func ScanAlbum(root string, settings Settings) (*Album, error) {
 
 type ProgressFunc func(done, total int, message string)
 
-func AnalyzeAlbum(ctx context.Context, album *Album, backend string, progress ProgressFunc) {
+func AnalyzeAlbum(ctx context.Context, album *Album, _ string, progress ProgressFunc) {
 	type task struct {
 		info  *FileInfo
 		video bool
@@ -428,12 +428,8 @@ send:
 	if ctx.Err() != nil {
 		return
 	}
-	if backend != "webgl" {
-		ComputeFingerprints(album)
-		album.BackendLabel = "CPU 多线程"
-	} else {
-		album.BackendLabel = "GPU · WebGL2"
-	}
+	ComputeFingerprints(album)
+	album.BackendLabel = "CPU 多线程"
 	if progress != nil {
 		progress(total, total, "媒体信息解析完成")
 	}

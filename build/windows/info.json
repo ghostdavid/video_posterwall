@@ -8,10 +8,10 @@
       "FileVersion": "2.0.0.0",
       "ProductVersion": "2.0.0.0",
       "CompanyName": "",
-      "FileDescription": "剧集海报墙生成器",
+      "FileDescription": "视频专辑海报墙生成器",
       "LegalCopyright": "CC BY-NC-SA 4.0",
-      "ProductName": "剧集海报墙生成器",
-      "Comments": "Go + Wails"
+      "ProductName": "视频专辑海报墙生成器",
+      "Comments": "Go + MyGo 原生 UI"
     }
   }
 }

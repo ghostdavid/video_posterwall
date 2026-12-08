@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -10,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"video_posterwall_go/internal/core"
 )
 
@@ -40,7 +38,6 @@ type layoutItem struct {
 }
 
 type App struct {
-	ctx      context.Context
 	mutex    sync.RWMutex
 	album    *core.Album
 	settings core.Settings
@@ -48,25 +45,36 @@ type App struct {
 	logs     []string
 	cancel   context.CancelFunc
 	engine   core.Engine
+	changes  chan struct{}
 }
 
 func NewApp() *App {
-	return &App{settings: core.Settings{Backend: "auto", SeasonCount: 1, SeasonPosters: map[int]string{}}}
+	return &App{
+		settings: core.Settings{Backend: "cpu", SeasonCount: 1, SeasonPosters: map[int]string{}},
+		changes:  make(chan struct{}, 1),
+	}
 }
 
-func (a *App) startup(ctx context.Context) {
-	a.ctx = ctx
+func (a *App) startup() {
 	a.log("就绪。请先选择视频专辑文件夹，或直接输入路径后重新载入。")
 	a.log("剧集名规则：【【aa】】 → aa；【bb】【cc】 → bb；【剧集名】1080P → 剧集名")
 }
 
+func (a *App) notify() {
+	select {
+	case a.changes <- struct{}{}:
+	default:
+	}
+}
+
 func (a *App) log(message string) {
 	a.mutex.Lock()
-	defer a.mutex.Unlock()
 	a.logs = append(a.logs, "["+time.Now().Format("15:04:05")+"] "+message)
 	if len(a.logs) > 3000 {
 		a.logs = append([]string(nil), a.logs[len(a.logs)-3000:]...)
 	}
+	a.mutex.Unlock()
+	a.notify()
 }
 
 func (a *App) Log(message string) { a.log(message) }
@@ -75,6 +83,7 @@ func (a *App) progress(done, total int, message string) {
 	a.mutex.Lock()
 	a.job.Done, a.job.Total, a.job.Message = done, max(1, total), message
 	a.mutex.Unlock()
+	a.notify()
 }
 
 func (a *App) Snapshot() Snapshot {
@@ -111,6 +120,7 @@ func (a *App) startJob(kind string, work func(context.Context) error) error {
 	a.job.Error = ""
 	a.job.Summary = nil
 	a.mutex.Unlock()
+	a.notify()
 	go func() {
 		err := func() (err error) {
 			defer func() {
@@ -133,6 +143,7 @@ func (a *App) startJob(kind string, work func(context.Context) error) error {
 		}
 		a.cancel = nil
 		a.mutex.Unlock()
+		a.notify()
 		if err != nil {
 			a.log(kind + "失败：" + err.Error())
 		}
@@ -508,51 +519,6 @@ func (a *App) MoveEpisode(identity string, delta int) error {
 	return fmt.Errorf("未找到要调整的单集")
 }
 
-func (a *App) ApplyFingerprints(hashes map[string]string, failures map[string]string, gpu bool) error {
-	a.mutex.Lock()
-	defer a.mutex.Unlock()
-	if a.job.Busy || a.album == nil {
-		return fmt.Errorf("当前无法保存封面指纹")
-	}
-	for _, episode := range a.album.Episodes {
-		episode.Fingerprint = hashes[episode.Key]
-		if gpu {
-			if failure := failures[episode.Key]; failure != "" {
-				episode.Issues = appendUniqueString(episode.Issues, "封面图无法解码："+failure)
-			}
-		}
-	}
-	if gpu {
-		a.album.BackendLabel = "GPU · WebGL2"
-	} else {
-		core.ComputeFingerprints(a.album)
-		a.album.BackendLabel = "CPU 多线程"
-	}
-	core.AddDuplicateWarnings(a.album)
-	_, err := core.BuildPlan(a.album, a.settings)
-	return err
-}
-
-func appendUniqueString(values []string, value string) []string {
-	for _, existing := range values {
-		if existing == value {
-			return values
-		}
-	}
-	return append(values, value)
-}
-
-func (a *App) SelectDirectory(current string) (string, error) {
-	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "选择视频专辑文件夹", DefaultDirectory: current, CanCreateDirectories: false})
-}
-
-func (a *App) SelectImage(current string) (string, error) {
-	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "选择封面图片", DefaultDirectory: current,
-		Filters: []runtime.FileFilter{{DisplayName: "图片文件", Pattern: "*.jpg;*.jpeg;*.jpe;*.jfif;*.png;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.tbn;*.avif;*.heic;*.heif;*.ico"}},
-	})
-}
-
 func (a *App) EffectiveSeasonPoster(number int) string {
 	a.mutex.RLock()
 	defer a.mutex.RUnlock()
@@ -560,12 +526,4 @@ func (a *App) EffectiveSeasonPoster(number int) string {
 		return ""
 	}
 	return core.EffectiveSeasonPoster(a.album, a.settings, number)
-}
-
-func (a *App) ImageData(path string) (string, error) {
-	payload, mime, err := core.ImageData(path)
-	if err != nil {
-		return "", err
-	}
-	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(payload), nil
 }

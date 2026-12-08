@@ -1,27 +1,27 @@
-# 剧集海报墙生成器（Go + Wails）
+# 视频专辑海报墙生成器（Go + MyGo 原生 UI）
 
-当前版本：`v2.0.0`。这是从 Python/PySide6 项目 `video_posterwall` 完整迁移的 Go + Wails 版本，开发目录为 `video_posterwall_go`。
+视频专辑海报墙生成器适用于非剧集视频合集、文件夹的海报墙生成。它把「视频 + 同名封面」组成的视频专辑整理为单一剧集：`剧名/Season N/剧名.SxxEyy.原始文件名`，同时生成根 `tvshow.nfo`、季 `season.nfo`、单集 NFO、专辑封面和季封面。生成的 NFO 信息和目录结构支持 Jellyfin 和绿联影视中心，并兼容 Emby、Kodi 等媒体中心。
 
-把「视频 + 同名封面」组成的视频专辑整理为单一剧集：`剧名/Season N/剧名.SxxEyy.原始文件名`，同时生成根 `tvshow.nfo`、季 `season.nfo`、单集 NFO、专辑封面和季封面。适用于绿联影视中心、Jellyfin、Emby、Kodi 等媒体中心。
+本项目使用 Go + MyGo 框架重写，原项目为 Python/PySide6 的 `video_posterwall`，开发目录为 `video_posterwall_go`。当前版本：`v2.0.0`。
 
-![剧集海报墙生成器主界面](assets/mainwindow.png)
+![视频专辑海报墙生成器主界面](assets/mainwindow.png)
 
 > **媒体安全约束**：视频与配对封面只在白名单路径间移动或受控改名；原始文件名字段逐字保留，媒体字节不读写、不覆盖已有目标。NFO 与封面使用同目录临时文件原子替换。操作前请备份，撤销记录仅保留在本次运行内存中。
 
 ## 1. 环境与运行
 
-- Windows 11 64 位；Go 1.26 或更新版本；Wails CLI 2.17.1；Node.js/npm。
-- Windows WebView2 Runtime。开发机已验证 Go 1.27.4、Wails 2.17.1 和 WebView2。
+- Windows 11 64 位；Go 1.27.4 或更新版本；MyGo CLI 0.11.1。
+- MyGo 通过 `go.mod` 的 `tool` 指令固定，无需 Node.js、npm、HTML/JavaScript 或 WebView2。
 - 应用运行不需要 Python、PySide6、PyTorch、CuPy、ffprobe 或 FFmpeg。
 
 在项目根目录运行开发模式：
 
 ```bat
 set "PATH=C:\Program Files\Go\bin;%USERPROFILE%\go\bin;%PATH%"
-wails dev
+go tool mygo dev
 ```
 
-`wails dev` 会启动 Vite 前端和本机 Wails 窗口。生产构建见第 9 节。
+`go tool mygo dev` 会启动带实时重载的 MyGo 原生窗口，没有前端开发服务器。生产构建见第 9 节。
 
 ## 2. 整理专辑
 
@@ -71,7 +71,7 @@ aa/
 - 根 `poster.jpg`、季 `seasonNN-poster.jpg` 和旧季 `poster.jpg` 不参与单集配对。
 - 季封面只保留季目录内 `seasonNN-poster.jpg`；旧季 `poster.jpg` 和根目录旧季封面可作为迁移来源，成功生成目标后清理旧文件。
 - JPEG、PNG、GIF 由 Go 标准库处理，WebP、BMP、TIFF 由 `golang.org/x/image` 处理。TBN 按文件内容识别。
-- AVIF/HEIC/HEIF 的预览取决于 WebView2；Go 后端不支持解码时，配对媒体仍可整理，但封面转换或指纹会明确提示失败，不静默伪造结果。
+- AVIF/HEIC/HEIF/ICO 等 Go 不支持解码的格式无法生成原生预览；配对媒体仍可整理，但封面转换、预览或指纹会明确提示失败，不静默伪造结果。
 - 内置只读解析 MP4/MOV、Matroska/WebM、AVI 文件头；其它视频格式显示基础信息，不调用外部探测器。
 
 ## 5. NFO 与稳定 ID
@@ -92,7 +92,7 @@ aa/
 
 扫描、媒体探测、NFO 与媒体动作按本机 CPU 自动设置并发，最高 8 线程。主界面不提供后端、线程数或 GPU 检测设置，也不显示本机配置信息。
 
-封面指纹使用 64 位 dHash，自动优先尝试 WebGL2：WebView2 将图片缩放到 9×8 并读回像素计算指纹；不可用时回退到 Go CPU 多线程解码和缩放。GPU 只用于封面指纹，主要瓶颈仍是磁盘 I/O。无需安装 CUDA 版 Python 包。
+MyGo 使用 Direct3D 11 绘制原生界面，但封面指纹固定由 Go CPU 多线程完成：解码图片、缩放至 9×8 并计算 64 位 dHash。界面 GPU 绘制不会被显示为封面指纹加速，主要瓶颈仍是磁盘 I/O。无需安装 CUDA 版 Python 包。
 
 ## 7. 写盘、删除与撤销
 
@@ -119,7 +119,9 @@ aa/
 
 ## 9. 构建与交付
 
-安装前端依赖并执行公开构建：
+当前日常构建只需本地署名版，无需生成公开版；公开构建仅在明确需要发布时执行。
+
+执行公开构建：
 
 ```bat
 build_exe.bat --clean
@@ -130,6 +132,8 @@ build_exe.bat --clean
 ```text
 build/bin/video_posterwall-v2.0.0.exe
 ```
+
+原生编译的中间产物位于 `build/native/windows-amd64/video_posterwall.exe`，构建脚本将其复制为上述版本化文件。`mygo.json` 与 `internal/core/models.go` 同步记录应用版本；`build/windows/info.json` 显式记录四位文件/产品版本和中性 `0000` 字符串键。构建脚本通过 `goversioninfo` 将版本、应用名称、版权、图标和 manifest 写入可执行文件，再调用 `go build` 编译 MyGo 原生程序。
 
 本地署名版先在 `.local/author.txt` 写入 UTF-8 单行署名，也可保留空白，然后执行：
 
@@ -145,27 +149,29 @@ build_exe.bat --local --clean
 
 本地署名规则与原版一致：文件缺失、非 UTF-8、非空多行或含控制字符时停止；空白继续构建且不显示署名。只有本地构建读取 `.local/author.txt`，署名通过 Go 构建标签和随包资源嵌入，主窗口与程序自有对话框右下角显示；系统文件选择器不修改。真实署名及包含署名的产物不得提交或公开上传。
 
-Wails 版将前端嵌入 EXE，目标 Windows 机器安装 WebView2 后即可运行，无需整目录依赖。`.local/`、`tmp/`、前端依赖和构建产物均由 `.gitignore` 忽略。
+MyGo 原生版是单 EXE 程序，不启动或依赖 WebView2，无需前端资源目录。公开和本地构建都使用 `mygo_nowebview` 标签，从 Windows 可执行文件中排除 WebView2 加载代码。`.local/`、`tmp/` 和构建产物均由 `.gitignore` 忽略。
 
 开发检查：
 
 ```bat
 go test ./...
-cd frontend
-npm run build
+go tool mygo vet
 ```
 
 ## 10. 项目结构
 
 ```text
-app.go                     Wails 状态、后台任务、界面绑定和撤销会话
-main.go                    窗口、生命周期和嵌入资源
+app.go                     专辑状态、串行后台任务、进度、日志和撤销会话
+main.go                    MyGo 窗口、生命周期和后台刷新
+native_ui.go               主布局、设置、扫描和任务完成处理
+native_table.go            虚拟化表格、详情、季封面和日志
+native_actions.go          生成、恢复、删除、撤销和顺序调整
+native_dialog.go           原生模态确认、关闭保护和系统文件选择器
+native_image.go            后台封面解码与预览
 internal/core/             扫描、命名、XML/NFO、媒体探测、计划、守卫与撤销
-frontend/src/main.js        表格、详情、封面、GPU 指纹和交互
-frontend/src/style.css      自适应分栏、固定滚动条和对话框
 cmd/build/                 公开/本地构建入口
 build_exe.bat              Windows 构建命令
-wails.json                  Wails 与版本化产物配置
+mygo.json                  MyGo 应用、图标、版本与中间产物配置
 ```
 
 ## 11. 许可证
