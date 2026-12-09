@@ -11,6 +11,15 @@ import (
 	"video_posterwall_go/internal/core"
 )
 
+const (
+	nativeMainPadding       = 8
+	nativeVerticalLayoutMax = 1180
+	nativeSplitGap          = 6
+	nativeSplitDefault      = 75
+	nativeSplitFirstMin     = 440
+	nativeSplitSecondMin    = 330
+)
+
 type nativeUI struct {
 	app    *App
 	window *mygo.Window
@@ -64,7 +73,7 @@ func newNativeUI(app *App) *nativeUI {
 		selectedRow:     -1,
 		albumCompletion: -1,
 		checked:         map[string]bool{},
-		splitHorizontal: 50,
+		splitHorizontal: nativeSplitDefault,
 		splitVertical:   54,
 	}
 	u.resetTable()
@@ -140,6 +149,19 @@ func (u *nativeUI) syncAlbum(snapshot Snapshot) {
 	u.showNameDirty = false
 }
 
+func (u *nativeUI) episodePanelWidth(windowWidth float32) float32 {
+	contentWidth := max(0, windowWidth-2*nativeMainPadding)
+	if windowWidth < nativeVerticalLayoutMax {
+		return contentWidth
+	}
+	splitWidth := max(0, contentWidth-nativeSplitGap)
+	panelWidth := splitWidth * u.splitHorizontal / 100
+	if maximum := splitWidth - nativeSplitSecondMin; maximum >= nativeSplitFirstMin {
+		panelWidth = min(max(panelWidth, nativeSplitFirstMin), maximum)
+	}
+	return panelWidth
+}
+
 func (u *nativeUI) view(c *ui.Context) {
 	setNativeTheme(c)
 	snapshot := u.app.Snapshot()
@@ -157,18 +179,18 @@ func (u *nativeUI) view(c *ui.Context) {
 	u.table.Key = func(row int) any { return u.rows[row].key }
 	u.table.Label = func(row int) string { return u.rows[row].label }
 
-	ui.Column(c).Fill().Padding(8).Gap(7).Background(c.Theme().Background).Children(func() {
+	ui.Column(c).Fill().Padding(nativeMainPadding).Gap(7).Background(c.Theme().Background).Children(func() {
 		u.settingsView(c, snapshot)
 		u.actionsView(c, snapshot)
 		first := func() { u.episodePanel(c, snapshot) }
 		second := func() { u.detailsPanel(c, snapshot) }
 		width, _ := c.Size()
-		if width < 1180 {
+		if width < nativeVerticalLayoutMax {
 			ui.SplitVerticalPercent(c, &u.splitVertical, first, second).
-				SplitLimits(ui.SplitLimits{FirstMin: 200, SecondMin: 180}).SplitReset(54).SplitGap(6).Grow(1).MinHeight(0)
+				SplitLimits(ui.SplitLimits{FirstMin: 200, SecondMin: 180}).SplitReset(54).SplitGap(nativeSplitGap).Grow(1).MinHeight(0)
 		} else {
 			ui.SplitPercent(c, &u.splitHorizontal, first, second).
-				SplitLimits(ui.SplitLimits{FirstMin: 440, SecondMin: 330}).SplitReset(50).SplitGap(6).Grow(1).MinHeight(0)
+				SplitLimits(ui.SplitLimits{FirstMin: nativeSplitFirstMin, SecondMin: nativeSplitSecondMin}).SplitReset(nativeSplitDefault).SplitGap(nativeSplitGap).Grow(1).MinHeight(0)
 		}
 		u.footerView(c, snapshot)
 		if author := strings.TrimSpace(snapshot.Author); author != "" {

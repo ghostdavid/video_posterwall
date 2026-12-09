@@ -94,8 +94,8 @@ func (u *nativeUI) episodeTableColumns(c *ui.Context) []ui.TableColumn {
 		columns[index].Width = desired[index]
 		columns[index].MinWidth = minimums[index]
 	}
-	available, _ := c.Size()
-	available = max(0, available-theme.ScrollbarStyle.TrackWidth-4)
+	windowWidth, _ := c.Size()
+	available := max(0, u.episodePanelWidth(windowWidth)-2-theme.ScrollbarStyle.TrackWidth-4)
 	if available <= 0 || len(u.table.Columns.Widths) > 0 {
 		return columns
 	}
