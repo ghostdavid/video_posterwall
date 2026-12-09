@@ -52,22 +52,32 @@ func episodeStatus(episode *core.Episode) string {
 	return status
 }
 
+func episodeSeasonSelectWidth(c *ui.Context) float32 {
+	theme := c.Theme()
+	textWidth, _ := c.MeasureText(0, ui.Span{Text: "99", Font: theme.Font, Size: theme.FontSize})
+	return textWidth + 2*theme.Space(3.5) + theme.Space(1.5) + theme.Space(2.5) + 2
+}
+
 func (u *nativeUI) episodeTableColumns(c *ui.Context) []ui.TableColumn {
 	columns := []ui.TableColumn{
-		{Title: episodeColumnTitles[0], Align: ui.Center, Fixed: true},
-		{Title: episodeColumnTitles[1], Align: ui.Center, Fixed: true},
-		{Title: episodeColumnTitles[2], Align: ui.Center, Fixed: true},
-		{Title: episodeColumnTitles[3], Fixed: true},
-		{Title: episodeColumnTitles[4], Fixed: true},
+		{Title: episodeColumnTitles[0], Align: ui.Center},
+		{Title: episodeColumnTitles[1], Align: ui.Center},
+		{Title: episodeColumnTitles[2], Align: ui.Center},
+		{Title: episodeColumnTitles[3]},
+		{Title: episodeColumnTitles[4]},
 	}
-	minimums := []float32{38, 72, 44, 140, 170}
+	theme := c.Theme()
+	cellExtra := 2*theme.Space(2.5) + theme.Space(2)
+	minimums := []float32{38, episodeSeasonSelectWidth(c) + cellExtra, 44, 0, 0}
 	desired := append([]float32(nil), minimums...)
-	font := c.Theme().Font
-	fontSize := c.Theme().FontSize
+	font := theme.Font
+	fontSize := theme.FontSize
 	for index, title := range episodeColumnTitles {
 		width, _ := c.MeasureText(0, ui.Span{Text: title, Font: font, Size: fontSize, Weight: 600})
-		desired[index] = max(desired[index], width+22)
+		desired[index] = max(desired[index], width+cellExtra)
 	}
+	minimums[3] = desired[3]
+	minimums[4] = desired[4]
 	for _, row := range u.rows {
 		values := u.episodeRowValues(row)
 		for index, value := range values {
@@ -75,33 +85,27 @@ func (u *nativeUI) episodeTableColumns(c *ui.Context) []ui.TableColumn {
 				continue
 			}
 			width, _ := c.MeasureText(0, ui.Span{Text: value, Font: font, Size: fontSize})
-			desired[index] = max(desired[index], width+22)
+			desired[index] = max(desired[index], width+cellExtra)
 		}
 	}
-	available, _ := c.Size()
-	available = max(0, available-16)
 	totalDesired := float32(0)
-	totalMinimum := float32(0)
 	for index := range desired {
 		totalDesired += desired[index]
-		totalMinimum += minimums[index]
 		columns[index].Width = desired[index]
+		columns[index].MinWidth = minimums[index]
 	}
-	if available <= 0 {
+	available, _ := c.Size()
+	available = max(0, available-theme.ScrollbarStyle.TrackWidth-4)
+	if available <= 0 || len(u.table.Columns.Widths) > 0 {
 		return columns
 	}
-	if totalDesired < available {
+	if totalDesired <= available {
 		extra := available - totalDesired
 		columns[3].Width += extra * 0.45
 		columns[4].Width += extra * 0.55
 		return columns
 	}
-	flexible := totalDesired - totalMinimum
-	if flexible > 0 {
-		deficit := min(flexible, totalDesired-available)
-		columns[3].Width -= deficit * (desired[3] - minimums[3]) / flexible
-		columns[4].Width -= deficit * (desired[4] - minimums[4]) / flexible
-	}
+	columns[3].Width = max(minimums[3], available-(totalDesired-desired[3]))
 	return columns
 }
 
@@ -177,7 +181,7 @@ func (u *nativeUI) episodeCell(c *ui.Context, row, col int) {
 		for index := range options {
 			options[index] = strconv.Itoa(index + 1)
 		}
-		ui.Select(c.Key("season:"+episode.Key), &choice, options).Label("调整 " + episode.Title + " 的季").Width(48).OnChange(func() {
+		ui.Select(c.Key("season:"+episode.Key), &choice, options).Label("调整 " + episode.Title + " 的季").MinWidth(0).Width(episodeSeasonSelectWidth(c)).OnChange(func() {
 			season, err := strconv.Atoi(choice)
 			if err == nil {
 				u.changeSeason(episode.Key, season)
