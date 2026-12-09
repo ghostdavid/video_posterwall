@@ -274,6 +274,9 @@ func (u *nativeUI) footerView(c *ui.Context, snapshot Snapshot) {
 		ui.Text(c, "进度").Width(36)
 		ui.Progress(c, progress).Label("任务进度").Grow(1)
 		ui.Text(c, status).Width(360).SingleLine().Tooltip(status)
+		if ui.Button(c, "许可…").Clicked() {
+			u.showDialog("许可证与第三方声明", licenseText)
+		}
 	})
 }
 

@@ -111,8 +111,8 @@ func writeWindowsResources(root, destination string) error {
 		StringFileInfo: goversioninfo.StringFileInfo{
 			Comments: stringsByName["Comments"], CompanyName: stringsByName["CompanyName"],
 			FileDescription: stringsByName["FileDescription"], FileVersion: source.Fixed.FileVersion,
-			InternalName: "video_posterwall.exe", LegalCopyright: stringsByName["LegalCopyright"],
-			OriginalFilename: "video_posterwall.exe", ProductName: stringsByName["ProductName"],
+			InternalName: core.AppNameEn + ".exe", LegalCopyright: stringsByName["LegalCopyright"],
+			OriginalFilename: core.AppNameEn + ".exe", ProductName: stringsByName["ProductName"],
 			ProductVersion: source.Fixed.ProductVersion,
 		},
 		VarFileInfo: goversioninfo.VarFileInfo{Translation: goversioninfo.Translation{
@@ -154,7 +154,7 @@ func run() error {
 		}
 	}
 	output := filepath.Join(root, "build", "native")
-	resource := filepath.Join(root, "video_posterwall-res.syso")
+	resource := filepath.Join(root, core.AppNameEn+"-res.syso")
 	if *clean {
 		if err := os.RemoveAll(output); err != nil {
 			return fmt.Errorf("清理原生构建输出失败：%w", err)
@@ -171,7 +171,7 @@ func run() error {
 	if *local {
 		tags = append(tags, "local")
 	}
-	built := filepath.Join(output, "windows-amd64", "video_posterwall.exe")
+	built := filepath.Join(output, "windows-amd64", core.AppNameEn+".exe")
 	arguments := []string{"build", "-trimpath", "-ldflags", "-H=windowsgui -s -w", "-tags", strings.Join(tags, ","), "-o", built, "."}
 	command := exec.Command("go", arguments...)
 	command.Dir = root
@@ -179,18 +179,18 @@ func run() error {
 	if err := command.Run(); err != nil {
 		return fmt.Errorf("MyGo 原生构建失败：%w", err)
 	}
-	distributionName := "video_posterwall-v" + core.AppVersion
-	binary := filepath.Join(root, "build", "bin", distributionName+".exe")
-	if err := copyFile(built, binary); err != nil {
-		return fmt.Errorf("复制公开构建程序失败：%w", err)
-	}
+	distributionName := core.AppNameEn + "-v" + core.AppVersion
 	if *local {
 		destination := filepath.Join(root, ".local", "dist", distributionName, distributionName+".exe")
-		if err := copyFile(binary, destination); err != nil {
+		if err := copyFile(built, destination); err != nil {
 			return fmt.Errorf("复制本地交付程序失败：%w", err)
 		}
 		fmt.Printf("\n本地构建完成：%s\n", destination)
 	} else {
+		binary := filepath.Join(root, "build", "bin", distributionName+".exe")
+		if err := copyFile(built, binary); err != nil {
+			return fmt.Errorf("复制公开构建程序失败：%w", err)
+		}
 		fmt.Printf("\n公开构建完成：%s\n", binary)
 	}
 	return nil

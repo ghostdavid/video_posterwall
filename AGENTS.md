@@ -2,13 +2,13 @@
 
 ## 概况与交付
 
-- 本项目是 Python/PySide6 `video_posterwall` 的 Go 迁移版，原项目目录只读；开发和构建只在本目录进行。GUI 已从 Wails 改为 MyGo 原生 UI。
-- 当前版本 `v2.0.0`，统一由 `internal/core/models.go` 的 `AppVersion` 提供，并同步 `mygo.json` 的 `version` 与 `build/windows/info.json`；Windows 版本资源使用中性键 `0000`，显式设置固定及字符串形式的四位文件/产品版本。
+- 本项目是 Python/PySide6 `video_posterwall` 的 Go 迁移版，原项目目录只读；开发和构建只在本目录进行。软件英文名为 `video_posterwall`，中文显示名为“视频专辑海报墙生成器”，GUI 已从 Wails 改为 MyGo 原生 UI。
+- 当前版本 `v2.1.0`，统一由 `internal/core/models.go` 的 `AppVersion` 提供，并同步 `mygo.json` 的 `version` 与 `build/windows/info.json`；Windows 版本资源使用中性键 `0000`，显式设置固定及字符串形式的四位文件/产品版本。
 - Windows 11 64 位桌面程序，Go 后端 + MyGo 0.11.1 原生 UI（Direct3D 11）；不依赖 Python、Qt、ffprobe、FFmpeg、Node.js 或 WebView2。
-- 日常只构建并交付本地署名版 `.local/dist/video_posterwall-v2.0.0/video_posterwall-v2.0.0.exe`；公开构建能力保留，但除非用户明确要求，不生成公开产物。
+- 构建与交付遵循用户全局约定；只有用户明确要求公开版时才执行 `build_exe.bat --clean`，日常构建不得生成公开产物。
 - 项目使用 CC BY-NC-SA 4.0，正式条款见 `LICENSE`。
 
-## 媒体与元数据安全
+## 规则与限制
 
 - 原始文件名是不可变字段；只添加、规范化或移除当前/旧版完整管理前缀，不删改原名已有季集号或文字。
 - 剧名优先根 NFO，其次目录第一对 `【】`；旧版含年份目录和命名仅用于兼容迁移，年份不进入新目录、NFO 或 ID 种子。
@@ -17,10 +17,12 @@
 - 任一目标冲突整批阻止；单集 NFO、媒体、封面和旧 NFO 清理由动作组隔离失败。
 - 撤销仅本次运行内存有效，每批独立，只撤销最近一批；逐项核验路径、原始字节、权限和时间，目录内恢复完成后才能恢复根目录。
 - 默认递归扫描并跳过隐藏目录；访问失败、同名多视频、NFO 读取失败或原名无法可靠恢复时阻止不完整写盘。
-- 不在专辑目录写配置、日志或缓存；原子写临时文件须同目录并清理。测试只用新项目 `tmp/` 内合成数据，不修改参考媒体库。
+- 不在专辑目录写配置、日志或缓存；原子写临时文件须同目录并清理。测试只使用合成数据，不修改参考媒体库。
 - 不访问网络、不刮削在线元数据；已有真实外部 ID 必须保留，本地兼容 ID 不代表真实平台条目。
+- 构建、测试和一次性脚本不得写入原 Python 项目；新产物与临时文件的位置遵循用户全局工程规则。
+- README 截图只使用后台捕获的脱敏客户区图，不含标题栏、系统边框或桌面；代码、文档或版本迭代不自动更新截图，仅在用户自行更新或明确要求时更新。
 
-## 架构与工作流
+## 设计与决策
 
 - `app.go` 管理当前专辑、设置、串行后台任务、进度和日志，通过缓冲通知通道触发原生窗口重绘；执行写盘时快照不包含正在变化的专辑。
 - `main.go` 负责 MyGo 窗口和生命周期；`native_*.go` 分别实现布局、表格/详情、操作、模态确认、系统文件选择器和封面预览。
@@ -33,12 +35,28 @@
 - 并发按本机 CPU 自动设置（最高 8），主界面不提供后端、线程数或 GPU 检测设置，不显示版本、技术栈、本机配置或无用提示文案。
 - MyGo 界面使用 GPU 绘制，但封面指纹固定由 Go CPU 多线程计算；不得把界面绘制或不可用 GPU 显示为指纹加速成功。
 - 原生界面保留可见滚动条、黑底日志、可拖动分隔条、二次确认和写盘后自动重扫；系统文件选择器由 MyGo 原生对话框提供。
+- `licenses.go` 将项目 `LICENSE` 与 `third_party_licenses/` 嵌入程序，页脚“许可…”通过原生模态对话框提供可选择、可滚动的完整声明，保持单 EXE 交付时的许可可获取性。
+- 两种构建均由 `goversioninfo` 生成 Windows 资源，再通过带 `mygo_nowebview` 标签的 `go build` 排除 WebView2；构建入口按模式选择交付位置，日常构建不写公开产物路径。
 
-## 构建与署名
+## 资料地图
 
-- 日常只执行 `build_exe.bat --local --clean`，读取本目录 `.local/author.txt` 并复制版本化单 EXE 到本地交付目录，无需构建公开版。只有用户明确要求公开版时才执行 `build_exe.bat --clean`；公开构建不读取 `.local/`。
-- 两种构建均由 `goversioninfo` 生成 Windows 资源，再通过带 `mygo_nowebview` 标签的 `go build` 排除 WebView2；本地构建追加 `local` 标签。原生中间输出为 `build/native/windows-amd64/video_posterwall.exe`，临时 `.syso` 在构建结束后删除。
-- 本地署名只允许 UTF-8 单行或空白；缺失、非法 UTF-8、非空多行或控制字符停止。空白继续构建且界面不显示署名。
-- `author_local.go` 仅在 `local` 构建标签下嵌入 `.local/build/author.txt`；公开源码运行和构建不包含该资源路径。
-- 真实署名、日志、截图和本地包不得提交或公开上传；README 只记录位置、格式、命令和输出路径。
-- 构建、测试和一次性脚本不得写入原 Python 项目；新产物与临时文件只留在已忽略的新项目目录。
+```text
+.
+├── app.go                     专辑状态、串行任务、进度、日志与撤销会话
+├── main.go                    MyGo 窗口与生命周期
+├── native_*.go                原生布局、表格、操作、对话框与封面预览
+├── licenses.go                内嵌许可文本的读取与汇总
+├── internal/core/             扫描、命名、NFO、媒体探测、计划、守卫与撤销
+├── cmd/build/                 Windows 构建入口
+├── build_exe.bat              构建命令入口
+├── mygo.json                  MyGo 应用、图标与版本配置
+├── go.mod / go.sum            Go 工具、依赖声明与校验和
+├── third_party_licenses/      Go 标准库及依赖的许可与专利声明
+├── build/
+│   ├── appicon.png            应用 PNG 图标
+│   ├── README.md              公开构建说明
+│   └── windows/               图标、版本资源与 manifest
+├── assets/mainwindow.png      公开脱敏主界面截图
+├── README.md                  普通用户说明与公开构建方法
+└── LICENSE                    CC BY-NC-SA 4.0 正式条款
+```

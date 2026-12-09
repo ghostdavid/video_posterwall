@@ -1,8 +1,8 @@
-# 视频专辑海报墙生成器（Go + MyGo 原生 UI）
+# 视频专辑海报墙生成器（video_posterwall）
 
 视频专辑海报墙生成器适用于非剧集视频合集、文件夹的海报墙生成。它把「视频 + 同名封面」组成的视频专辑整理为单一剧集：`剧名/Season N/剧名.SxxEyy.原始文件名`，同时生成根 `tvshow.nfo`、季 `season.nfo`、单集 NFO、专辑封面和季封面。生成的 NFO 信息和目录结构支持 Jellyfin 和绿联影视中心，并兼容 Emby、Kodi 等媒体中心。
 
-本项目使用 Go + MyGo 框架。当前版本：`v2.0.0`。
+软件英文名为 `video_posterwall`。本项目使用 Go + MyGo 框架。当前版本：`v2.1.0`。
 
 ![视频专辑海报墙生成器主界面](assets/mainwindow.png)
 
@@ -117,39 +117,17 @@ MyGo 使用 Direct3D 11 绘制原生界面，但封面指纹固定由 Go CPU 多
 
 共享剧集身份是已确认的绿联归并要点；其它目录/NFO 组合未逐字段独立验证，实际媒体库完整复扫仍是最终验收。
 
-## 9. 构建与交付
+## 9. 从源码构建
 
-当前日常构建只需本地署名版，无需生成公开版；公开构建仅在明确需要发布时执行。
-
-执行公开构建：
+明确需要公开构建时，在项目根目录执行：
 
 ```bat
 build_exe.bat --clean
 ```
 
-公开产物：
+`mygo.json` 与 `internal/core/models.go` 同步记录应用版本；`build/windows/info.json` 显式记录四位文件/产品版本和中性 `0000` 字符串键。构建脚本通过 `goversioninfo` 将版本、应用名称、版权、图标和 manifest 写入可执行文件，再调用带 `mygo_nowebview` 标签的 `go build` 编译 MyGo 原生程序。
 
-```text
-build/bin/video_posterwall-v2.0.0.exe
-```
-
-原生编译的中间产物位于 `build/native/windows-amd64/video_posterwall.exe`，构建脚本将其复制为上述版本化文件。`mygo.json` 与 `internal/core/models.go` 同步记录应用版本；`build/windows/info.json` 显式记录四位文件/产品版本和中性 `0000` 字符串键。构建脚本通过 `goversioninfo` 将版本、应用名称、版权、图标和 manifest 写入可执行文件，再调用 `go build` 编译 MyGo 原生程序。
-
-本地署名版先在 `.local/author.txt` 写入 UTF-8 单行署名，也可保留空白，然后执行：
-
-```bat
-build_exe.bat --local --clean
-```
-
-本地交付产物：
-
-```text
-.local/dist/video_posterwall-v2.0.0/video_posterwall-v2.0.0.exe
-```
-
-本地署名规则与原版一致：文件缺失、非 UTF-8、非空多行或含控制字符时停止；空白继续构建且不显示署名。只有本地构建读取 `.local/author.txt`，署名通过 Go 构建标签和随包资源嵌入，主窗口与程序自有对话框右下角显示；系统文件选择器不修改。真实署名及包含署名的产物不得提交或公开上传。
-
-MyGo 原生版是单 EXE 程序，不启动或依赖 WebView2，无需前端资源目录。公开和本地构建都使用 `mygo_nowebview` 标签，从 Windows 可执行文件中排除 WebView2 加载代码。`.local/`、`tmp/` 和构建产物均由 `.gitignore` 忽略。
+MyGo 原生版是单 EXE 程序，不启动或依赖 WebView2，无需前端资源目录。项目 `LICENSE` 和 `third_party_licenses/` 中的许可声明由 `licenses.go` 嵌入程序，可通过主界面页脚的 **许可…** 滚动查看和选择复制。
 
 开发检查：
 
@@ -168,12 +146,14 @@ native_table.go            虚拟化表格、详情、季封面和日志
 native_actions.go          生成、恢复、删除、撤销和顺序调整
 native_dialog.go           原生模态确认、关闭保护和系统文件选择器
 native_image.go            后台封面解码与预览
+licenses.go                内嵌许可文本的读取与汇总
+third_party_licenses/      Go 标准库及依赖的许可与专利声明
 internal/core/             扫描、命名、XML/NFO、媒体探测、计划、守卫与撤销
-cmd/build/                 公开/本地构建入口
+cmd/build/                 Windows 构建入口
 build_exe.bat              Windows 构建命令
-mygo.json                  MyGo 应用、图标、版本与中间产物配置
+mygo.json                  MyGo 应用、图标与版本配置
 ```
 
 ## 11. 许可证
 
-本项目采用 [Creative Commons 署名—非商业性使用—相同方式共享 4.0 国际（CC BY-NC-SA 4.0）](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)，正式条款见 `LICENSE`。
+本项目采用 [Creative Commons 署名—非商业性使用—相同方式共享 4.0 国际（CC BY-NC-SA 4.0）](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)，正式条款见 `LICENSE`。Go 标准库及依赖的许可与专利声明见 `third_party_licenses/`，也可在程序内查看。
