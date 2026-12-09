@@ -2,7 +2,7 @@
 
 ## 概况与交付
 
-- 本项目是 Python/PySide6 `video_posterwall` 的 Go 迁移版，原项目目录只读；开发和构建只在本目录进行。软件英文名为 `video_posterwall`，中文显示名为“视频专辑海报墙生成器”，GUI 已从 Wails 改为 MyGo 原生 UI。
+- 软件英文名为 `video_posterwall`，中文显示名为“视频专辑海报墙生成器”，GUI 为 MyGo 原生 UI。
 - 当前版本 `v2.2.0`，统一由 `internal/core/models.go` 的 `AppVersion` 提供，并同步 `mygo.json` 的 `version` 与 `build/windows/info.json`；Windows 版本资源使用中性键 `0000`，显式设置固定及字符串形式的四位文件/产品版本。
 - Windows 11 64 位桌面程序，Go 后端 + MyGo 0.11.1 原生 UI（Direct3D 11）；不依赖 Python、Qt、ffprobe、FFmpeg、Node.js 或 WebView2。
 - 构建与交付遵循用户全局约定；只有用户明确要求公开版时才执行 `build_exe.bat --clean`，日常构建不得生成公开产物。
