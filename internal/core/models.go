@@ -9,12 +9,13 @@ import (
 )
 
 const (
-	AppName       = "视频专辑海报墙生成器"
-	AppNameEn     = "video_posterwall"
-	AppVersion    = "2.1.0"
-	PosterName    = "poster.jpg"
-	TVShowName    = "tvshow.nfo"
-	SeasonNFOName = "season.nfo"
+	AppName          = "视频专辑海报墙生成器"
+	AppNameEn        = "video_posterwall"
+	AppVersion       = "2.2.0"
+	PosterName       = "poster.jpg"
+	TVShowName       = "tvshow.nfo"
+	SeasonNFOName    = "season.nfo"
+	RecoveryFileName = ".video_posterwall-recovery.json"
 )
 
 var VideoExtensions = extensionSet(".mp4", ".m4v", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".ts", ".m2ts", ".mts", ".mpg", ".mpeg", ".3gp", ".rmvb", ".rm", ".vob", ".divx", ".f4v", ".asf", ".ogv", ".m4b", ".mk3d")
@@ -41,6 +42,13 @@ func priorityList(values ...string) map[string]int {
 
 func DefaultThreads() int {
 	return max(1, min(8, runtime.NumCPU()))
+}
+
+func NormalizeThreads(threads int) int {
+	if threads <= 0 {
+		return DefaultThreads()
+	}
+	return min(64, max(1, threads))
 }
 
 func SeasonDirName(season int) string { return fmt.Sprintf("Season %d", season) }
@@ -230,17 +238,9 @@ func (a *Album) CoverCount() int {
 	return count
 }
 
-func (a *Album) HasPrefix() bool {
-	for _, episode := range a.Episodes {
-		if episode.AppliedPrefix != "" {
-			return true
-		}
-	}
-	return false
-}
-
 type Settings struct {
 	Backend            string         `json:"backend"`
+	Threads            int            `json:"threads"`
 	SeasonCount        int            `json:"season_count"`
 	ShowName           string         `json:"show_name"`
 	ShowNameSet        bool           `json:"show_name_set"`
@@ -257,21 +257,6 @@ func (s Settings) RemovesSeasonPoster(season int) bool {
 		}
 	}
 	return false
-}
-
-type UndoEntry struct {
-	Kind          string
-	Path          string
-	Src           string
-	OriginalBytes []byte
-	Mode          uint32
-	AtimeNS       int64
-	MtimeNS       int64
-	Root          string
-	Writable      map[string]struct{}
-	Dirs          map[string]struct{}
-	Media         map[string]struct{}
-	Renames       map[[2]string]struct{}
 }
 
 type JobSummary struct {

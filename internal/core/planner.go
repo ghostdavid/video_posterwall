@@ -267,6 +267,8 @@ func (b *planBuilder) add(phase int, kind, destination string, source string, da
 	case "mkdir":
 		if _, found := b.seen[marker]; found {
 			enabled, reason = false, "重复目录"
+		} else if fileExists(destination) && !isDir(destination) {
+			enabled, reason = false, "目录目标已被同名文件占用"
 		}
 	default:
 		if _, found := b.seen[marker]; found {
@@ -504,6 +506,11 @@ func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
 			return album.Plan, fmt.Errorf("有条目存在目标冲突，已阻止整批写盘；请查看状态列")
 		}
 	}
+	for _, action := range album.Plan {
+		if !action.Enabled {
+			return album.Plan, fmt.Errorf("计划存在目标冲突，已阻止整批写盘：%s：%s", action.Desc, action.SkipReason)
+		}
+	}
 	return album.Plan, nil
 }
 
@@ -530,82 +537,4 @@ func appendUnique(values []string, value string) []string {
 func readTextOrEmpty(path string) string {
 	text, _ := readTextFile(path)
 	return text
-}
-
-func BuildClearPrefixPlan(album *Album) ([]*Action, error) {
-	buildWhitelists(album)
-	var actions []*Action
-	seen := map[string]struct{}{}
-	for index, episode := range album.Episodes {
-		if episode.AppliedPrefix == "" {
-			continue
-		}
-		videoName := BaseVideoName(episode)
-		var candidates []*Action
-		if !strings.EqualFold(filepath.Base(episode.Video.Path), videoName) {
-			candidates = append(candidates, &Action{Kind: "move", Phase: phaseMove, Src: episode.Video.Path, Dst: filepath.Join(filepath.Dir(episode.Video.Path), videoName), Desc: "恢复视频原始文件名：" + filepath.Base(episode.Video.Path)})
-		}
-		coverName := BaseCoverName(episode)
-		if episode.Cover != nil && coverName != "" && !strings.EqualFold(filepath.Base(episode.Cover.Path), coverName) {
-			candidates = append(candidates, &Action{Kind: "move", Phase: phaseMove, Src: episode.Cover.Path, Dst: filepath.Join(filepath.Dir(episode.Cover.Path), coverName), Desc: "恢复封面原始文件名：" + filepath.Base(episode.Cover.Path)})
-		}
-		nfoName := BaseNFOName(episode)
-		oldNFO := episode.ExistingNFOPath
-		if oldNFO == "" {
-			candidate := strings.TrimSuffix(episode.Video.Path, filepath.Ext(episode.Video.Path)) + ".nfo"
-			if isFile(candidate) {
-				oldNFO = candidate
-			}
-		}
-		var cleanupSource string
-		if oldNFO != "" && !strings.EqualFold(filepath.Base(oldNFO), nfoName) {
-			payload, err := os.ReadFile(oldNFO)
-			if err != nil {
-				episode.Status = "清除前缀失败：无法读取 NFO：" + err.Error()
-				continue
-			}
-			cleanupSource = oldNFO
-			candidates = append(candidates, &Action{Kind: "write_bytes", Phase: phaseNFO, Dst: filepath.Join(filepath.Dir(oldNFO), nfoName), Data: payload, Desc: "重命名单集 NFO：" + filepath.Base(oldNFO)})
-		}
-		if len(candidates) == 0 {
-			continue
-		}
-		reason := ""
-		for _, action := range candidates {
-			if fileExists(action.Dst) {
-				reason = "目标文件已存在或计划内重复，为保护文件不覆盖：" + filepath.Base(action.Dst)
-				break
-			}
-			if _, found := seen[pathKey(action.Dst)]; found {
-				reason = "目标文件已存在或计划内重复，为保护文件不覆盖：" + filepath.Base(action.Dst)
-				break
-			}
-		}
-		group := fmt.Sprintf("episode:%d", index)
-		for _, action := range candidates {
-			seen[pathKey(action.Dst)] = struct{}{}
-			action.Group = group
-			action.Enabled = reason == ""
-			action.SkipReason = reason
-			if action.Kind == "move" && reason == "" {
-				registerRename(album, action.Src, action.Dst)
-			}
-			actions = append(actions, action)
-		}
-		if reason != "" {
-			episode.Status = "条目已整组跳过：" + reason
-			continue
-		}
-		if cleanupSource != "" {
-			actions = append(actions, &Action{Phase: phaseCleanup, Kind: "delete", Dst: cleanupSource, Enabled: true, Group: group, Desc: "清理重命名前的 NFO：" + filepath.Base(cleanupSource)})
-		}
-	}
-	sortActions(actions)
-	album.Plan = actions
-	for _, action := range actions {
-		if !action.Enabled {
-			return actions, fmt.Errorf("有条目目标冲突，本次未执行任何写盘；请查看状态列")
-		}
-	}
-	return actions, nil
 }

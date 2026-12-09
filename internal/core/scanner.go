@@ -373,7 +373,7 @@ func ScanAlbum(root string, settings Settings) (*Album, error) {
 
 type ProgressFunc func(done, total int, message string)
 
-func AnalyzeAlbum(ctx context.Context, album *Album, _ string, progress ProgressFunc) {
+func AnalyzeAlbum(ctx context.Context, album *Album, _ string, threads int, progress ProgressFunc) {
 	type task struct {
 		info  *FileInfo
 		video bool
@@ -395,7 +395,7 @@ func AnalyzeAlbum(ctx context.Context, album *Album, _ string, progress Progress
 	var wait sync.WaitGroup
 	var done int
 	var doneLock sync.Mutex
-	for range DefaultThreads() {
+	for range NormalizeThreads(threads) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
@@ -428,7 +428,7 @@ send:
 	if ctx.Err() != nil {
 		return
 	}
-	ComputeFingerprints(album)
+	ComputeFingerprints(album, threads)
 	album.BackendLabel = "CPU 多线程"
 	if progress != nil {
 		progress(total, total, "媒体信息解析完成")

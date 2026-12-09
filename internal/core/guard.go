@@ -87,7 +87,7 @@ func (g *WriteGuard) RmdirIfEmpty(path string) error {
 		return guardError("目录路径已被其它文件占用：%s", target)
 	}
 	if err := os.Remove(target); err != nil {
-		return guardError("目录非空或无法删除，撤销记录将保留：%s：%v", target, err)
+		return guardError("目录非空或无法删除，恢复记录将保留：%s：%v", target, err)
 	}
 	return nil
 }
@@ -210,7 +210,7 @@ func (g *WriteGuard) Move(source, destination string) error {
 		return guardError("拒绝覆盖已有文件：%s", target)
 	}
 	if !isDir(filepath.Dir(target)) {
-		return guardError("目标季目录不存在：%s", filepath.Dir(target))
+		return guardError("目标目录不存在：%s", filepath.Dir(target))
 	}
 	return renameNoReplace(resolvedSource, target)
 }

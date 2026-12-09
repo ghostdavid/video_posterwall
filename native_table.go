@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ type episodeRow struct {
 	label   string
 	season  int
 	episode *core.Episode
+	status  string
 }
 
 type detailField struct {
@@ -22,19 +24,7 @@ type detailField struct {
 	value string
 }
 
-var episodeColumns = []ui.TableColumn{
-	{Title: "✓", Width: 38, Align: ui.Center},
-	{Title: "季", Width: 58, Align: ui.Center},
-	{Title: "集", Width: 44, Align: ui.Center},
-	{Title: "单集标题", Width: 190},
-	{Title: "视频文件", Width: 180},
-	{Title: "视频信息", Width: 180},
-	{Title: "封面图", Width: 150},
-	{Title: "封面信息", Width: 160},
-	{Title: "NFO / 元数据", Width: 190},
-	{Title: "目标路径", Width: 230},
-	{Title: "状态", Width: 240},
-}
+var episodeColumnTitles = []string{"✓", "季", "集", "单集标题", "状态"}
 
 var detailColumns = []ui.TableColumn{{Title: "字段", Width: 145}, {Title: "值", Width: 430}}
 
@@ -47,11 +37,72 @@ func buildEpisodeRows(album *core.Album) []episodeRow {
 		rows = append(rows, episodeRow{key: "season:" + strconv.Itoa(season), label: fmt.Sprintf("第 %d 季", season), season: season})
 		for _, episode := range album.Episodes {
 			if episode.Season == season {
-				rows = append(rows, episodeRow{key: "episode:" + episode.Key, label: episode.Title, season: season, episode: episode})
+				rows = append(rows, episodeRow{key: "episode:" + episode.Key, label: episode.Title, season: season, episode: episode, status: episodeStatus(episode)})
 			}
 		}
 	}
 	return rows
+}
+
+func episodeStatus(episode *core.Episode) string {
+	status := firstValue(episode.Status, "待处理") + "｜" + episode.IssueText()
+	if episode.Fingerprint != "" {
+		status += "｜指纹 " + episode.Fingerprint[:min(8, len(episode.Fingerprint))]
+	}
+	return status
+}
+
+func (u *nativeUI) episodeTableColumns(c *ui.Context) []ui.TableColumn {
+	columns := []ui.TableColumn{
+		{Title: episodeColumnTitles[0], Align: ui.Center, Fixed: true},
+		{Title: episodeColumnTitles[1], Align: ui.Center, Fixed: true},
+		{Title: episodeColumnTitles[2], Align: ui.Center, Fixed: true},
+		{Title: episodeColumnTitles[3], Fixed: true},
+		{Title: episodeColumnTitles[4], Fixed: true},
+	}
+	minimums := []float32{38, 72, 44, 140, 170}
+	desired := append([]float32(nil), minimums...)
+	font := c.Theme().Font
+	fontSize := c.Theme().FontSize
+	for index, title := range episodeColumnTitles {
+		width, _ := c.MeasureText(0, ui.Span{Text: title, Font: font, Size: fontSize, Weight: 600})
+		desired[index] = max(desired[index], width+22)
+	}
+	for _, row := range u.rows {
+		values := u.episodeRowValues(row)
+		for index, value := range values {
+			if value == "" {
+				continue
+			}
+			width, _ := c.MeasureText(0, ui.Span{Text: value, Font: font, Size: fontSize})
+			desired[index] = max(desired[index], width+22)
+		}
+	}
+	available, _ := c.Size()
+	available = max(0, available-16)
+	totalDesired := float32(0)
+	totalMinimum := float32(0)
+	for index := range desired {
+		totalDesired += desired[index]
+		totalMinimum += minimums[index]
+		columns[index].Width = desired[index]
+	}
+	if available <= 0 {
+		return columns
+	}
+	if totalDesired < available {
+		extra := available - totalDesired
+		columns[3].Width += extra * 0.45
+		columns[4].Width += extra * 0.55
+		return columns
+	}
+	flexible := totalDesired - totalMinimum
+	if flexible > 0 {
+		deficit := min(flexible, totalDesired-available)
+		columns[3].Width -= deficit * (desired[3] - minimums[3]) / flexible
+		columns[4].Width -= deficit * (desired[4] - minimums[4]) / flexible
+	}
+	return columns
 }
 
 func (u *nativeUI) episodePanel(c *ui.Context, snapshot Snapshot) {
@@ -79,6 +130,11 @@ func (u *nativeUI) episodePanel(c *ui.Context, snapshot Snapshot) {
 			if ui.Button(c, "删除所选 NFO").TextColor(c.Theme().Danger).Disabled(busy || album == nil).Clicked() {
 				u.deleteSelectedNFOs()
 			}
+			ui.Spacer(c).MinWidth(8)
+			ui.Text(c, "季数")
+			if ui.NumberInput(c, &u.seasonCount, 1, 99, 1).Label("季数").Width(82).Disabled(busy).Changed() {
+				u.preview(false)
+			}
 		})
 		if len(u.rows) == 0 {
 			message := "请选择视频专辑文件夹，或直接输入路径后重新载入"
@@ -90,16 +146,19 @@ func (u *nativeUI) episodePanel(c *ui.Context, snapshot Snapshot) {
 			})
 			return
 		}
-		ui.Table(c, &u.table, episodeColumns, len(u.rows), func(row, col int) {
+		if ui.Table(c, &u.table, u.episodeTableColumns(c), len(u.rows), func(row, col int) {
 			u.episodeCell(c, row, col)
-		}).Grow(1).KeepScrollbars(true).Disabled(busy)
+		}).Grow(1).KeepScrollbars(true).Disabled(busy).Changed() {
+			u.showAlbumDetail = false
+			u.albumSelectionKey = ""
+		}
 	})
 }
 
 func (u *nativeUI) episodeCell(c *ui.Context, row, col int) {
 	item := u.rows[row]
 	if item.episode == nil {
-		values := u.seasonRowValues(item.season)
+		values := u.episodeRowValues(item)
 		if col >= 0 && col < len(values) {
 			nativeCellText(c, values[col], true, false)
 		}
@@ -129,23 +188,7 @@ func (u *nativeUI) episodeCell(c *ui.Context, row, col int) {
 	case 3:
 		nativeCellText(c, "　　└ "+episode.Title, false, false)
 	case 4:
-		nativeCellText(c, fileName(episode.Video), false, false)
-	case 5:
-		nativeCellText(c, fileSummary(episode.Video), false, false)
-	case 6:
-		nativeCellText(c, fileName(episode.Cover), false, false)
-	case 7:
-		nativeCellText(c, fileSummary(episode.Cover), false, false)
-	case 8:
-		nativeCellText(c, existingNFOSummary(episode), false, false)
-	case 9:
-		nativeCellText(c, shortTarget(episode.NFOPath), false, false)
-	case 10:
-		status := firstValue(episode.Status, "待处理") + "｜" + episode.IssueText()
-		if episode.Fingerprint != "" {
-			status += "｜指纹 " + episode.Fingerprint[:min(8, len(episode.Fingerprint))]
-		}
-		nativeCellText(c, status, false, strings.HasPrefix(episode.Status, "条目已整组跳过"))
+		nativeCellText(c, item.status, false, strings.HasPrefix(episode.Status, "条目已整组跳过"))
 	}
 }
 
@@ -162,25 +205,15 @@ func nativeCellText(c *ui.Context, value string, bold, danger bool) {
 	}
 }
 
-func (u *nativeUI) seasonRowValues(season int) []string {
-	album := u.currentAlbum
-	if album == nil {
-		return make([]string, len(episodeColumns))
+func (u *nativeUI) episodeRowValues(item episodeRow) []string {
+	if item.episode != nil {
+		return []string{"", strconv.Itoa(item.episode.Season), strconv.Itoa(item.episode.EpisodeNo), "　　└ " + item.episode.Title, item.status}
 	}
-	episodes := episodesInSeason(album, season)
-	cover := ""
-	for _, episode := range episodes {
-		if episode.Cover != nil {
-			cover = filepath.Base(episode.Cover.Path)
-			break
-		}
+	count := 0
+	if u.currentAlbum != nil {
+		count = len(episodesInSeason(u.currentAlbum, item.season))
 	}
-	directory := u.seasonDirectory(album, season)
-	return []string{
-		"", "", "", fmt.Sprintf("第 %d 季", season), fmt.Sprintf("共 %d 集", len(episodes)), "季标题行", cover,
-		u.seasonPosterText(album, season, u.app.EffectiveSeasonPoster(season)),
-		filepath.Join(filepath.Base(directory), core.SeasonNFOName), filepath.Base(directory) + string(filepath.Separator), "季级元数据",
-	}
+	return []string{"", "", "", fmt.Sprintf("第 %d 季", item.season), fmt.Sprintf("共 %d 集 · 季级元数据", count)}
 }
 
 func fileName(info *core.FileInfo) string {
@@ -199,26 +232,6 @@ func fileSummary(info *core.FileInfo) string {
 		value += "（" + info.Note + "）"
 	}
 	return value
-}
-
-func existingNFOSummary(episode *core.Episode) string {
-	if !episode.HasExistingNFO {
-		return "无"
-	}
-	parts := []string{}
-	for _, key := range []string{"title", "season", "episode", "thumb"} {
-		if value := episode.NFOFields[key]; value != "" {
-			parts = append(parts, key+"="+value)
-		}
-	}
-	return filepath.Base(episode.ExistingNFOPath) + "：" + strings.Join(parts, " / ")
-}
-
-func shortTarget(path string) string {
-	if path == "" {
-		return "—"
-	}
-	return filepath.Join(filepath.Base(filepath.Dir(path)), filepath.Base(path))
 }
 
 func episodesInSeason(album *core.Album, season int) []*core.Episode {
@@ -294,6 +307,10 @@ func (u *nativeUI) detailsPanel(c *ui.Context, snapshot Snapshot) {
 }
 
 func (u *nativeUI) detailPage(c *ui.Context, album *core.Album) {
+	if album != nil && u.showAlbumDetail {
+		u.albumDetailPage(c, album)
+		return
+	}
 	row := u.selectedTableRow()
 	caption := "选中一行查看详情"
 	previewPath := ""
@@ -320,6 +337,50 @@ func (u *nativeUI) detailPage(c *ui.Context, album *core.Album) {
 			u.seasonSettings(c, album, season)
 		}
 		ui.Text(c, "元数据信息").Bold()
+		u.detailTable.Key = func(row int) any { return fields[row].name }
+		u.detailTable.Label = func(row int) string { return fields[row].name + "：" + fields[row].value }
+		ui.Table(c, &u.detailTable, detailColumns, len(fields), func(row, col int) {
+			if col == 0 {
+				nativeCellText(c, fields[row].name, true, false)
+			} else {
+				nativeCellText(c, fields[row].value, false, false)
+			}
+		}).Grow(1).MinHeight(180).KeepScrollbars(true)
+	})
+}
+
+func (u *nativeUI) albumDetailPage(c *ui.Context, album *core.Album) {
+	info, source, _ := u.albumPoster(album)
+	ui.Column(c).Grow(1).MinHeight(0).Padding(7).Gap(6).Children(func() {
+		ui.Text(c, "专辑封面").Bold().TextColor(c.Theme().Accent).SingleLine()
+		u.showPreview(c, &u.detailPreview, source, "未设置专辑封面", 0, 220)
+		targetRoot := firstValue(album.PlannedRoot, album.Root)
+		fields := []detailField{
+			{"类型", "专辑封面"},
+			{"状态", info},
+			{"来源文件", firstValue(source, "无")},
+			{"生成目标", filepath.Join(targetRoot, core.PosterName)},
+		}
+		if source != "" {
+			if stat, err := os.Stat(source); err == nil && stat.Mode().IsRegular() {
+				fields = append(fields,
+					detailField{"文件名", filepath.Base(source)},
+					detailField{"文件大小", core.FormatSize(stat.Size())},
+					detailField{"图片格式", strings.ToUpper(strings.TrimPrefix(filepath.Ext(source), "."))},
+				)
+			}
+			for _, episode := range album.Episodes {
+				if episode.Cover != nil && samePath(episode.Cover.Path, source) {
+					fields = append(fields, detailField{"封面信息", fileSummary(episode.Cover)})
+					break
+				}
+			}
+			if u.detailPreview.bitmap != nil {
+				width, height := u.detailPreview.bitmap.Size()
+				fields = append(fields, detailField{"图片尺寸", fmt.Sprintf("%d×%d", width, height)})
+			}
+		}
+		ui.Text(c, "封面信息").Bold()
 		u.detailTable.Key = func(row int) any { return fields[row].name }
 		u.detailTable.Label = func(row int) string { return fields[row].name + "：" + fields[row].value }
 		ui.Table(c, &u.detailTable, detailColumns, len(fields), func(row, col int) {

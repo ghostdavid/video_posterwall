@@ -20,6 +20,8 @@ type nativeUI struct {
 	showNameDirty  bool
 	showNameEdited time.Time
 	seasonCount    float64
+	threadCount    float64
+	threadAuto     bool
 	settings       core.Settings
 	loadedRoot     string
 	localStatus    string
@@ -39,7 +41,8 @@ type nativeUI struct {
 
 	seasonChoice       string
 	seasonChoiceNumber int
-	albumPreview       previewSlot
+	showAlbumDetail    bool
+	albumSelectionKey  string
 	detailPreview      previewSlot
 	pickerBusy         bool
 
@@ -56,6 +59,8 @@ func newNativeUI(app *App) *nativeUI {
 		app:             app,
 		settings:        settings,
 		seasonCount:     float64(max(1, settings.SeasonCount)),
+		threadCount:     float64(core.NormalizeThreads(settings.Threads)),
+		threadAuto:      settings.Threads <= 0,
 		selectedRow:     -1,
 		albumCompletion: -1,
 		checked:         map[string]bool{},
@@ -100,6 +105,10 @@ func (u *nativeUI) busy() bool {
 func (u *nativeUI) readSettings(forceShowName bool) core.Settings {
 	settings := cloneSettings(u.settings)
 	settings.Backend = "cpu"
+	settings.Threads = 0
+	if !u.threadAuto {
+		settings.Threads = core.NormalizeThreads(int(u.threadCount))
+	}
 	settings.SeasonCount = min(99, max(1, int(u.seasonCount)))
 	settings.ShowName = strings.TrimSpace(u.showName)
 	settings.ShowNameSet = forceShowName || u.showNameDirty
@@ -126,6 +135,8 @@ func (u *nativeUI) syncAlbum(snapshot Snapshot) {
 	u.root = snapshot.Album.Root
 	u.showName = snapshot.Album.ShowName
 	u.seasonCount = float64(snapshot.Album.SeasonCount)
+	u.threadCount = float64(core.NormalizeThreads(snapshot.Settings.Threads))
+	u.threadAuto = snapshot.Settings.Threads <= 0
 	u.showNameDirty = false
 }
 
@@ -147,7 +158,6 @@ func (u *nativeUI) view(c *ui.Context) {
 	u.table.Label = func(row int) string { return u.rows[row].label }
 
 	ui.Column(c).Fill().Padding(8).Gap(7).Background(c.Theme().Background).Children(func() {
-		ui.Text(c, core.AppName).FontSize(19).Bold().TextColor(ui.Hex("#173f70"))
 		u.settingsView(c, snapshot)
 		u.actionsView(c, snapshot)
 		first := func() { u.episodePanel(c, snapshot) }
@@ -190,7 +200,6 @@ func setNativeTheme(c *ui.Context) {
 
 func (u *nativeUI) settingsView(c *ui.Context, snapshot Snapshot) {
 	busy := u.busy()
-	hasAlbum := snapshot.Album != nil
 	ui.Column(c).Padding(8, 10).Gap(6).Radius(5).Background(c.Theme().Surface).Border(1, ui.Hex("#d2dbe5")).Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "专辑目录").Width(66).TextAlign(ui.End)
@@ -210,31 +219,6 @@ func (u *nativeUI) settingsView(c *ui.Context, snapshot Snapshot) {
 				u.showNameDirty = true
 				u.showNameEdited = time.Now()
 			}
-			ui.Text(c, "季数").Width(36).TextAlign(ui.End)
-			if ui.NumberInput(c, &u.seasonCount, 1, 99, 1).Label("季数").Width(82).Disabled(busy).Changed() {
-				u.preview(false)
-			}
-		})
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "专辑封面").Width(66).TextAlign(ui.End)
-			info, source, empty := u.albumPoster(snapshot.Album)
-			u.showPreview(c, &u.albumPreview, source, empty, 42, 48)
-			ui.Text(c, info).Grow(1).SingleLine().Tooltip(info)
-			if ui.Button(c, "用选中条目封面").Disabled(busy || !hasAlbum).Clicked() {
-				u.useSelectedPoster()
-			}
-			if ui.Button(c, "自定义选图…").Disabled(busy).Clicked() {
-				u.chooseImage(func(path string) {
-					u.settings.PosterSource = path
-					u.settings.PosterRemove = false
-					u.preview(false)
-				})
-			}
-			if ui.Button(c, "清除封面").Disabled(busy).Clicked() {
-				u.settings.PosterSource = ""
-				u.settings.PosterRemove = true
-				u.preview(false)
-			}
 		})
 	})
 }
@@ -242,19 +226,55 @@ func (u *nativeUI) settingsView(c *ui.Context, snapshot Snapshot) {
 func (u *nativeUI) actionsView(c *ui.Context, snapshot Snapshot) {
 	busy := u.busy()
 	album := snapshot.Album
-	ui.Row(c).Gap(7).Children(func() {
-		if ui.PrimaryButton(c, "开始生成").Padding(4, 20).Disabled(busy || album == nil).Clicked() {
-			u.generate()
-		}
-		if ui.Button(c, "恢复原始文件名").Disabled(busy || album == nil || !album.HasPrefix()).Clicked() {
-			u.clearPrefixes()
-		}
-		if ui.Button(c, "撤销本次操作").Disabled(busy || !snapshot.CanUndo).Clicked() {
-			u.undo()
-		}
-		if ui.Button(c, "停止").Disabled(!snapshot.Job.Busy).Clicked() {
-			u.app.Cancel()
-		}
+	ui.ScrollHorizontal(c).FillWidth().Children(func() {
+		ui.Row(c).FillWidth().MinWidth(1260).Gap(7).AlignItems(ui.Center).Children(func() {
+			if ui.PrimaryButton(c, "开始生成").Padding(4, 20).Disabled(busy || album == nil).Clicked() {
+				u.generate()
+			}
+			if ui.Button(c, "恢复原始文件名").Disabled(busy || album == nil).Clicked() {
+				u.restoreOriginal()
+			}
+			if ui.Button(c, "停止").Disabled(!snapshot.Job.Busy).Clicked() {
+				u.app.Cancel()
+			}
+			ui.Text(c, "线程数").Padding(0, 4)
+			if ui.NumberInput(c, &u.threadCount, 1, 64, 1).Label("多线程数").Width(76).Disabled(busy).Changed() {
+				u.threadAuto = false
+				u.settings.Threads = core.NormalizeThreads(int(u.threadCount))
+				u.localStatus = fmt.Sprintf("线程数已设为 %d，将在后续任务中生效", u.settings.Threads)
+			}
+			if ui.Button(c, "恢复自动设置").Disabled(busy || u.threadAuto).Clicked() {
+				u.threadAuto = true
+				u.threadCount = float64(core.DefaultThreads())
+				u.settings.Threads = 0
+				u.localStatus = fmt.Sprintf("已恢复自动线程设置（当前机器默认 %d）", core.DefaultThreads())
+			}
+			ui.Spacer(c).MinWidth(12)
+			if ui.Button(c, "显示专辑封面").Disabled(busy || album == nil).Clicked() {
+				u.showAlbumDetail = true
+				u.albumSelectionKey = ""
+				if episode := u.selectedEpisode(); episode != nil {
+					u.albumSelectionKey = episode.Key
+				}
+				u.selectedRow = -1
+				u.tab = 0
+			}
+			if ui.Button(c, "使用选中条目作为专辑封面").Disabled(busy || album == nil).Clicked() {
+				u.useSelectedPoster()
+			}
+			if ui.Button(c, "自定义专辑封面图").Disabled(busy || album == nil).Clicked() {
+				u.chooseImage(func(path string) {
+					u.settings.PosterSource = path
+					u.settings.PosterRemove = false
+					u.preview(false)
+				})
+			}
+			if ui.Button(c, "清除专辑封面").Disabled(busy || album == nil).Clicked() {
+				u.settings.PosterSource = ""
+				u.settings.PosterRemove = true
+				u.preview(false)
+			}
+		})
 	})
 }
 
@@ -336,6 +356,8 @@ func (u *nativeUI) loadAlbum(reset bool, explicitRoot string) {
 	u.root = root
 	if reset {
 		u.resetTable()
+		u.showAlbumDetail = false
+		u.albumSelectionKey = ""
 		u.checked = map[string]bool{}
 		u.showNameDirty = false
 		u.settings.PosterSource = ""
@@ -389,7 +411,7 @@ func (u *nativeUI) handleCompletion(snapshot Snapshot) {
 		detail = "部分动作未执行、跳过或失败，请查看运行日志；不能把本次操作视为完整完成。"
 	}
 	switch job.Kind {
-	case "生成", "恢复原始文件名", "撤销":
+	case "生成", "恢复原始文件名":
 		u.queueDialog(dialogRequest{title: job.Kind + "结果", text: message + "\n\n" + detail + "\n\n将自动重新扫描专辑。", done: func(bool) {
 			u.loadAlbum(false, root)
 		}})

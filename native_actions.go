@@ -29,7 +29,7 @@ func (u *nativeUI) generate() {
 		fmt.Sprintf("移动/重命名视频与封面 %d 个（保留原始文件名字段，不改内容、不覆盖）", counts["move"]),
 		fmt.Sprintf("删除/清理文件 %d 个", counts["delete"]), "",
 		"目标剧集目录：" + firstValue(album.PlannedRoot, album.Root),
-		"原内容保存在内存中，可用「撤销本次操作」恢复。",
+		"生成前将在专辑根目录保存原始目录结构、所有文件名及受影响 NFO/封面的恢复数据。",
 	}
 	u.confirmDialog("确认生成", strings.Join(lines, "\n"), func(yes bool) {
 		if !yes {
@@ -60,30 +60,16 @@ func (u *nativeUI) generate() {
 	})
 }
 
-func (u *nativeUI) clearPrefixes() {
+func (u *nativeUI) restoreOriginal() {
 	if u.busy() || u.app.Snapshot().Album == nil {
 		return
 	}
-	u.confirmDialog("确认恢复原始文件名", "将在原目录中重命名视频、配对封面和单集 NFO，移除本工具管理的剧名和季集前缀。\n\n不会修改视频/图片内容，不会覆盖已有文件，也不会改变季目录或 NFO 内容。操作后自动刷新，可用「撤销本次操作」恢复。\n\n是否继续？", func(yes bool) {
+	u.confirmDialog("确认恢复原始文件名", "将读取生成前保存的恢复配置，按相反顺序恢复原始目录结构、所有文件名称，以及被本工具更新或删除的 NFO 和封面。\n\n生成后被外部修改的 NFO/封面、同名目标冲突或不完整的文件会阻止不安全覆盖。完整恢复后配置自动删除；部分失败时保留供重试。\n\n是否继续？", func(yes bool) {
 		if !yes {
 			return
 		}
-		if err := u.app.ClearPrefixes(); err != nil {
+		if err := u.app.RestoreOriginal(); err != nil {
 			u.showDialog("无法恢复原始文件名", err.Error())
-		}
-	})
-}
-
-func (u *nativeUI) undo() {
-	if u.busy() {
-		return
-	}
-	u.confirmDialog("确认撤销", "将恢复本次移动或改名的视频与封面，恢复被覆盖/删除的 NFO 与封面，删除本次新建的文件与空的季目录，最后恢复根目录名。\n\n是否继续？", func(yes bool) {
-		if !yes {
-			return
-		}
-		if err := u.app.Undo(); err != nil {
-			u.showDialog("撤销失败", err.Error())
 		}
 	})
 }
@@ -118,11 +104,11 @@ func (u *nativeUI) deleteSelectedNFOs() {
 	if len(paths) > 8 {
 		text += fmt.Sprintf(" 等共 %d 个", len(paths))
 	}
-	u.confirmDialog("确认删除 NFO", "将删除以下单集 NFO 文件：\n"+text+"\n\n视频和图片原文件不受影响。删除后可用「撤销本次操作」恢复。\n\n是否继续？", func(yes bool) {
+	u.confirmDialog("确认删除 NFO", "将删除以下单集 NFO 文件：\n"+text+"\n\n视频和图片原文件不受影响；删除的 NFO 不会单独保留备份。\n\n是否继续？", func(yes bool) {
 		if !yes {
 			return
 		}
-		if err := u.app.DeleteNFOs(paths); err != nil {
+		if err := u.app.DeleteNFOs(paths, u.readSettings(false).Threads); err != nil {
 			u.showDialog("删除 NFO 失败", err.Error())
 		}
 	})
@@ -147,6 +133,14 @@ func (u *nativeUI) changeSeason(key string, season int) {
 
 func (u *nativeUI) useSelectedPoster() {
 	episode := u.selectedEpisode()
+	if episode == nil && u.showAlbumDetail && u.albumSelectionKey != "" {
+		for _, row := range u.rows {
+			if row.episode != nil && row.episode.Key == u.albumSelectionKey {
+				episode = row.episode
+				break
+			}
+		}
+	}
 	if episode == nil || episode.Cover == nil {
 		u.showDialog("提示", "请先在表格中选中一个带同名封面的子视频行。")
 		return

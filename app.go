@@ -28,7 +28,6 @@ type Snapshot struct {
 	Settings core.Settings `json:"settings"`
 	Job      JobState      `json:"job"`
 	Logs     []string      `json:"logs"`
-	CanUndo  bool          `json:"can_undo"`
 	Author   string        `json:"author"`
 }
 
@@ -90,7 +89,7 @@ func (a *App) Snapshot() Snapshot {
 	a.mutex.RLock()
 	snapshot := Snapshot{
 		Settings: a.settings, Job: a.job, Logs: append([]string(nil), a.logs...),
-		CanUndo: a.engine.CanUndo(), Author: strings.TrimSpace(localAuthor),
+		Author: strings.TrimSpace(localAuthor),
 	}
 	if !a.job.Busy {
 		snapshot.Album = a.album
@@ -291,7 +290,7 @@ func (a *App) Load(root string, settings core.Settings, reset bool) error {
 		if err != nil {
 			return err
 		}
-		core.AnalyzeAlbum(ctx, album, settings.Backend, a.progress)
+		core.AnalyzeAlbum(ctx, album, settings.Backend, settings.Threads, a.progress)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -375,7 +374,7 @@ func (a *App) Generate(settings core.Settings) error {
 		return err
 	}
 	return a.startJob("生成", func(ctx context.Context) error {
-		summary := a.engine.RunActions(ctx, "生成", album, plan, a.log, a.progress)
+		summary := a.engine.RunGeneration(ctx, album, plan, settings.Threads, a.log, a.progress)
 		a.mutex.Lock()
 		a.job.Summary = &summary
 		a.job.Message = fmt.Sprintf("成功 %d 条，失败 %d 条，跳过 %d 条", summary.OK, summary.Failed, summary.Skipped)
@@ -384,7 +383,7 @@ func (a *App) Generate(settings core.Settings) error {
 	})
 }
 
-func (a *App) ClearPrefixes() error {
+func (a *App) RestoreOriginal() error {
 	a.mutex.Lock()
 	if a.job.Busy {
 		a.mutex.Unlock()
@@ -394,17 +393,13 @@ func (a *App) ClearPrefixes() error {
 		a.mutex.Unlock()
 		return fmt.Errorf("请先扫描专辑")
 	}
-	album := a.album
-	plan, err := core.BuildClearPrefixPlan(album)
+	root := a.album.Root
 	a.mutex.Unlock()
-	if err != nil {
-		return err
-	}
-	if len(plan) == 0 {
-		return fmt.Errorf("当前没有可安全恢复原始文件名的条目")
+	if !fileExists(filepath.Join(root, core.RecoveryFileName)) {
+		return fmt.Errorf("当前专辑没有生成前保存的原始目录结构配置")
 	}
 	return a.startJob("恢复原始文件名", func(ctx context.Context) error {
-		summary := a.engine.RunActions(ctx, "恢复原始文件名", album, plan, a.log, a.progress)
+		summary := a.engine.RestoreOriginal(ctx, root, a.log, a.progress)
 		a.mutex.Lock()
 		a.job.Summary = &summary
 		a.job.Message = fmt.Sprintf("成功 %d 条，失败 %d 条，跳过 %d 条", summary.OK, summary.Failed, summary.Skipped)
@@ -413,7 +408,7 @@ func (a *App) ClearPrefixes() error {
 	})
 }
 
-func (a *App) DeleteNFOs(paths []string) error {
+func (a *App) DeleteNFOs(paths []string, threads int) error {
 	a.mutex.RLock()
 	album := a.album
 	a.mutex.RUnlock()
@@ -424,24 +419,10 @@ func (a *App) DeleteNFOs(paths []string) error {
 		return fmt.Errorf("请先在第一列勾选要处理的子视频")
 	}
 	return a.startJob("删除 NFO", func(ctx context.Context) error {
-		summary := a.engine.DeleteNFOs(ctx, album, paths, a.log, a.progress)
+		summary := a.engine.DeleteNFOs(ctx, album, paths, threads, a.log, a.progress)
 		a.mutex.Lock()
 		a.job.Summary = &summary
 		a.job.Message = fmt.Sprintf("删除完成：成功 %d，失败 %d，跳过 %d", summary.OK, summary.Failed, summary.Skipped)
-		a.mutex.Unlock()
-		return nil
-	})
-}
-
-func (a *App) Undo() error {
-	if !a.engine.CanUndo() {
-		return fmt.Errorf("没有可撤销的本次操作")
-	}
-	return a.startJob("撤销", func(ctx context.Context) error {
-		summary := a.engine.Undo(ctx, a.log, a.progress)
-		a.mutex.Lock()
-		a.job.Summary = &summary
-		a.job.Message = fmt.Sprintf("撤销完成：成功 %d，失败 %d", summary.OK, summary.Failed)
 		a.mutex.Unlock()
 		return nil
 	})

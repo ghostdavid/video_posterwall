@@ -86,9 +86,9 @@ func CoverFingerprint(path string) (string, error) {
 	return fmt.Sprintf("%016x", hash), nil
 }
 
-func ComputeFingerprints(album *Album) {
+func ComputeFingerprints(album *Album, threads int) {
 	var wait sync.WaitGroup
-	semaphore := make(chan struct{}, DefaultThreads())
+	semaphore := make(chan struct{}, NormalizeThreads(threads))
 	for _, episode := range album.Episodes {
 		if episode.Cover == nil {
 			continue
