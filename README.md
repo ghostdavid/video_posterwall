@@ -2,7 +2,7 @@
 
 视频专辑海报墙生成器适用于非剧集视频合集、文件夹的海报墙生成。它把「视频 + 同名封面」组成的视频专辑整理为单一剧集：`剧名/Season N/剧名.SxxEyy.原始文件名`，同时生成根 `tvshow.nfo`、季 `season.nfo`、单集 NFO、专辑封面和季封面。生成的 NFO 信息和目录结构支持 Jellyfin 和绿联影视中心，并兼容 Emby、Kodi 等媒体中心。
 
-本项目使用 Go + MyGo 框架重写，原项目为 Python/PySide6 的 `video_posterwall`，开发目录为 `video_posterwall_go`。当前版本：`v2.0.0`。
+本项目使用 Go + MyGo 框架。当前版本：`v2.0.0`。
 
 ![视频专辑海报墙生成器主界面](assets/mainwindow.png)
 
