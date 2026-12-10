@@ -21,4 +21,4 @@
 | `golang.org/x/sys` | `v0.48.0` | `x-sys` |
 | `golang.org/x/text` | `v0.43.0` | `x-text` |
 
-`licenses.go` 将本目录全部文件与项目根目录 `LICENSE` 嵌入应用，在主界面页脚的 **许可…** 对话框中按文件名依次展示。
+`licenses.go` 将本目录全部文件与项目根目录 `LICENSE` 嵌入应用，在主界面右下角的 **关于** 对话框中按文件名依次展示。

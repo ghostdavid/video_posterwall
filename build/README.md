@@ -7,4 +7,4 @@
 
 明确需要公开构建时，从项目根目录执行 `build_exe.bat --clean`。构建脚本通过 `goversioninfo` 生成临时 Windows 资源，再执行带 `mygo_nowebview` 标签的 `go build`；临时 `.syso` 在构建结束后删除。
 
-项目 `LICENSE` 与 `third_party_licenses/` 中的声明由程序嵌入，可通过主界面页脚的 **许可…** 查看，无需额外的许可文件分发目录。
+项目 `LICENSE` 与 `third_party_licenses/` 中的声明由程序嵌入，可通过主界面右下角的 **关于** 查看，无需额外的许可文件分发目录。

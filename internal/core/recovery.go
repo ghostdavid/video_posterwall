@@ -572,7 +572,7 @@ func (e *Engine) RestoreOriginal(ctx context.Context, root string, log LogFunc, 
 	stopped := false
 	var lastGuard *WriteGuard
 	if log != nil {
-		log(fmt.Sprintf("开始恢复原始文件名与目录结构：%d 个生成批次", len(snapshot.Batches)))
+		log(fmt.Sprintf("开始恢复原始目录结构与文件命名：%d 个生成批次", len(snapshot.Batches)))
 	}
 	for index := len(snapshot.Batches) - 1; index >= 0; index-- {
 		batch := snapshot.Batches[index]

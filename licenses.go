@@ -3,12 +3,18 @@ package main
 import (
 	"embed"
 	"strings"
+
+	"video_posterwall_go/internal/core"
 )
 
 //go:embed LICENSE third_party_licenses/*
 var licenseFiles embed.FS
 
-var licenseText = loadLicenseText()
+var aboutText = loadAboutText()
+
+func loadAboutText() string {
+	return "软件版本：v" + core.AppVersion + "\n以下是许可证和第三方调用声明\n\n" + loadLicenseText()
+}
 
 func loadLicenseText() string {
 	entries, err := licenseFiles.ReadDir("third_party_licenses")
@@ -22,13 +28,15 @@ func loadLicenseText() string {
 		}
 	}
 	var text strings.Builder
-	text.WriteString("video_posterwall\n许可证与第三方声明\n")
-	for _, path := range paths {
+	for index, path := range paths {
 		payload, err := licenseFiles.ReadFile(path)
 		if err != nil {
 			panic(err)
 		}
-		text.WriteString("\n\n===== ")
+		if index > 0 {
+			text.WriteString("\n\n")
+		}
+		text.WriteString("===== ")
 		text.WriteString(path)
 		text.WriteString(" =====\n\n")
 		text.Write(payload)

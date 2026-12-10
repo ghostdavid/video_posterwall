@@ -1,12 +1,16 @@
 package main
 
 import (
+	_ "embed"
 	"log"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"video_posterwall_go/internal/core"
 )
+
+//go:embed build/appicon.png
+var appIcon []byte
 
 func main() {
 	app := NewApp()
@@ -22,6 +26,9 @@ func main() {
 			BackgroundColor: "#f3f6fa",
 			Content:         ui.View(view.view),
 		})
+		if err := window.SetIcon(appIcon); err != nil {
+			log.Printf("设置窗口图标失败：%v", err)
+		}
 		view.window = window
 		window.OnClose(view.closeRequested)
 		done := make(chan struct{})

@@ -398,7 +398,7 @@ func (a *App) RestoreOriginal() error {
 	if !fileExists(filepath.Join(root, core.RecoveryFileName)) {
 		return fmt.Errorf("当前专辑没有生成前保存的原始目录结构配置")
 	}
-	return a.startJob("恢复原始文件名", func(ctx context.Context) error {
+	return a.startJob("恢复原始目录结构", func(ctx context.Context) error {
 		summary := a.engine.RestoreOriginal(ctx, root, a.log, a.progress)
 		a.mutex.Lock()
 		a.job.Summary = &summary

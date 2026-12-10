@@ -10,66 +10,21 @@ func (u *nativeUI) generate() {
 	if u.busy() || u.app.Snapshot().Album == nil || !u.preview(true) {
 		return
 	}
-	settings := u.readSettings(true)
-	album := u.app.Snapshot().Album
-	counts := map[string]int{}
-	rootChange := false
-	for _, action := range album.Plan {
-		if action.Enabled {
-			counts[action.Kind]++
-			rootChange = rootChange || action.Kind == "rename_root"
-		}
+	if err := u.app.Generate(u.readSettings(true)); err != nil {
+		u.showDialog("无法生成", err.Error())
 	}
-	lines := []string{
-		fmt.Sprintf("剧集名：%s，关联 ID：%s，季数：%d，条目：%d", album.ShowName, album.SeriesID, album.SeasonCount, len(album.Episodes)), "",
-		fmt.Sprintf("规范剧集根目录 %d 个", counts["rename_root"]),
-		fmt.Sprintf("创建季目录 %d 个", counts["mkdir"]),
-		fmt.Sprintf("写入/更新 NFO %d 个（含各季 season.nfo 与单集 NFO）", counts["write"]),
-		fmt.Sprintf("写入专辑/季封面 %d 个", counts["write_bytes"]),
-		fmt.Sprintf("移动/重命名视频与封面 %d 个（保留原始文件名字段，不改内容、不覆盖）", counts["move"]),
-		fmt.Sprintf("删除/清理文件 %d 个", counts["delete"]), "",
-		"目标剧集目录：" + firstValue(album.PlannedRoot, album.Root),
-		"生成前将在专辑根目录保存原始目录结构、所有文件名及受影响 NFO/封面的恢复数据。",
-	}
-	u.confirmDialog("确认生成", strings.Join(lines, "\n"), func(yes bool) {
-		if !yes {
-			u.app.Log("用户取消写盘")
-			return
-		}
-		start := func() {
-			if err := u.app.Generate(settings); err != nil {
-				u.showDialog("无法生成", err.Error())
-			}
-		}
-		if counts["move"] == 0 && !rootChange {
-			start()
-			return
-		}
-		warning := fmt.Sprintf("本次将把 %d 个视频/封面文件移动到 Season N 目录，并添加“%s”及当前 SxxEyy 前缀，原始文件名字段保持不变。\n", counts["move"], album.ShowName)
-		if rootChange {
-			warning += "剧集根目录将改为：" + album.PlannedRoot + "\n"
-		}
-		warning += "文件内容不会被修改，也不会覆盖已有文件，但目录结构和文件名会变化。\n\n确定继续执行吗？"
-		u.confirmDialog("二次确认：即将规范目录和媒体文件名", warning, func(yes bool) {
-			if !yes {
-				u.app.Log("用户在二次确认中取消")
-				return
-			}
-			start()
-		})
-	})
 }
 
 func (u *nativeUI) restoreOriginal() {
 	if u.busy() || u.app.Snapshot().Album == nil {
 		return
 	}
-	u.confirmDialog("确认恢复原始文件名", "将读取生成前保存的恢复配置，按相反顺序恢复原始目录结构、所有文件名称，以及被本工具更新或删除的 NFO 和封面。\n\n生成后被外部修改的 NFO/封面、同名目标冲突或不完整的文件会阻止不安全覆盖。完整恢复后配置自动删除；部分失败时保留供重试。\n\n是否继续？", func(yes bool) {
+	u.confirmDialog("确认恢复原始目录结构", "将读取生成前保存的恢复配置，按相反顺序恢复原始目录结构、所有文件名称，以及被本工具更新或删除的 NFO 和封面。\n\n生成后被外部修改的 NFO/封面、同名目标冲突或不完整的文件会阻止不安全覆盖。完整恢复后配置自动删除；部分失败时保留供重试。\n\n是否继续？", func(yes bool) {
 		if !yes {
 			return
 		}
 		if err := u.app.RestoreOriginal(); err != nil {
-			u.showDialog("无法恢复原始文件名", err.Error())
+			u.showDialog("无法恢复原始目录结构", err.Error())
 		}
 	})
 }

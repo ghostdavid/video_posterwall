@@ -464,12 +464,11 @@ func (u *nativeUI) seasonSettings(c *ui.Context, album *core.Album, season int) 
 		if len(choices) == 0 {
 			ui.Text(c, "本季没有可用的条目封面").TextColor(c.Theme().TextMuted)
 		} else {
-			ui.Select(c, &u.seasonChoice, choices).Label("选择本季条目封面").FillWidth().Disabled(u.busy())
+			ui.Select(c, &u.seasonChoice, choices).Label("选择本季条目封面").FillWidth().Disabled(u.busy()).OnChange(func() {
+				u.useSeasonPoster(season)
+			})
 		}
 		ui.Row(c).Gap(5).Wrap().Children(func() {
-			if ui.Button(c, "用条目封面").Disabled(u.busy() || len(choices) == 0).Clicked() {
-				u.useSeasonPoster(season)
-			}
 			if ui.Button(c, "自定义选图…").Disabled(u.busy()).Clicked() {
 				u.chooseSeasonPoster(season)
 			}

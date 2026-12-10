@@ -11,7 +11,7 @@ import (
 const (
 	AppName          = "视频专辑海报墙生成器"
 	AppNameEn        = "video_posterwall"
-	AppVersion       = "2.2.0"
+	AppVersion       = "2.2.1"
 	PosterName       = "poster.jpg"
 	TVShowName       = "tvshow.nfo"
 	SeasonNFOName    = "season.nfo"

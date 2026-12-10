@@ -248,12 +248,14 @@ func (u *nativeUI) settingsView(c *ui.Context, snapshot Snapshot) {
 func (u *nativeUI) actionsView(c *ui.Context, snapshot Snapshot) {
 	busy := u.busy()
 	album := snapshot.Album
+	windowWidth, _ := c.Size()
+	rowWidth := max(float32(1260), windowWidth-2*nativeMainPadding)
 	ui.ScrollHorizontal(c).FillWidth().Children(func() {
-		ui.Row(c).FillWidth().MinWidth(1260).Gap(7).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Width(rowWidth).Gap(7).AlignItems(ui.Center).Children(func() {
 			if ui.PrimaryButton(c, "开始生成").Padding(4, 20).Disabled(busy || album == nil).Clicked() {
 				u.generate()
 			}
-			if ui.Button(c, "恢复原始文件名").Disabled(busy || album == nil).Clicked() {
+			if ui.Button(c, "恢复原始目录结构").Disabled(busy || album == nil).Clicked() {
 				u.restoreOriginal()
 			}
 			if ui.Button(c, "停止").Disabled(!snapshot.Job.Busy).Clicked() {
@@ -300,6 +302,12 @@ func (u *nativeUI) actionsView(c *ui.Context, snapshot Snapshot) {
 	})
 }
 
+func nativeButtonTextWidth(c *ui.Context, label string) float32 {
+	theme := c.Theme()
+	textWidth, _ := c.MeasureText(0, ui.Span{Text: label, Font: theme.Font, Size: theme.FontSize})
+	return textWidth + 2*theme.Space(3.5) + 2
+}
+
 func (u *nativeUI) footerView(c *ui.Context, snapshot Snapshot) {
 	status := strings.TrimSpace(u.localStatus)
 	if status == "" || snapshot.Job.Busy {
@@ -316,8 +324,9 @@ func (u *nativeUI) footerView(c *ui.Context, snapshot Snapshot) {
 		ui.Text(c, "进度").Width(36)
 		ui.Progress(c, progress).Label("任务进度").Grow(1)
 		ui.Text(c, status).Width(360).SingleLine().Tooltip(status)
-		if ui.Button(c, "许可…").Clicked() {
-			u.showDialog("许可证与第三方声明", licenseText)
+		about := "关于"
+		if ui.Button(c, about).Width(nativeButtonTextWidth(c, about)).Clicked() {
+			u.showDialog("关于", aboutText)
 		}
 	})
 }
@@ -433,7 +442,7 @@ func (u *nativeUI) handleCompletion(snapshot Snapshot) {
 		detail = "部分动作未执行、跳过或失败，请查看运行日志；不能把本次操作视为完整完成。"
 	}
 	switch job.Kind {
-	case "生成", "恢复原始文件名":
+	case "生成", "恢复原始目录结构":
 		u.queueDialog(dialogRequest{title: job.Kind + "结果", text: message + "\n\n" + detail + "\n\n将自动重新扫描专辑。", done: func(bool) {
 			u.loadAlbum(false, root)
 		}})
