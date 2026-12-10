@@ -87,12 +87,15 @@ func safeStat(path string) (int64, int64, string) {
 	return info.Size(), info.ModTime().Unix(), ""
 }
 
-func readNFOFields(path string) map[string]string {
-	text, found := readTextFile(path)
-	if !found {
-		return map[string]string{}
+func readNFOFields(path string) (map[string]string, error) {
+	text, found, err := readTextFile(path)
+	if err != nil {
+		return nil, err
 	}
-	return ParseNFO(text)
+	if !found {
+		return map[string]string{}, nil
+	}
+	return ParseNFO(text), nil
 }
 
 func nfoEpisodeCode(fields map[string]string) string {
@@ -183,7 +186,10 @@ func ScanAlbum(root string, settings Settings) (*Album, error) {
 		return nil, err
 	}
 	folderShowName, source := ParseShowName(filepath.Base(root))
-	savedFields := readNFOFields(filepath.Join(root, TVShowName))
+	savedFields, err := readNFOFields(filepath.Join(root, TVShowName))
+	if err != nil {
+		return nil, fmt.Errorf("读取根 NFO 失败：%w", err)
+	}
 	savedShowName := firstNonempty(strings.TrimSpace(savedFields["showtitle"]), strings.TrimSpace(savedFields["title"]))
 	showName := folderShowName
 	if settings.ShowNameSet {

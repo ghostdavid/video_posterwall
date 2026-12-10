@@ -410,6 +410,13 @@ func preflightRecoveryBatch(root string, batch *recoveryBatch) error {
 			if !sourceExists && !destinationExists {
 				return fmt.Errorf("原始文件和生成后的文件均不存在：%s", source)
 			}
+			if sourceExists {
+				original, found := files[change.Source]
+				info, statErr := os.Stat(source)
+				if !found || statErr != nil || !info.Mode().IsRegular() || info.Size() != original.Size || info.ModTime().UnixNano() != original.Mtime {
+					return fmt.Errorf("原始位置的文件大小或修改时间已变化，拒绝按已恢复状态跳过：%s", source)
+				}
+			}
 			if destinationExists {
 				original, found := files[change.Source]
 				info, statErr := os.Stat(destination)
@@ -570,7 +577,6 @@ func (e *Engine) RestoreOriginal(ctx context.Context, root string, log LogFunc, 
 	processed := 0
 	completed := 0
 	stopped := false
-	var lastGuard *WriteGuard
 	if log != nil {
 		log(fmt.Sprintf("开始恢复原始目录结构与文件命名：%d 个生成批次", len(snapshot.Batches)))
 	}
@@ -594,7 +600,6 @@ func (e *Engine) RestoreOriginal(ctx context.Context, root string, log LogFunc, 
 			summary.Messages = append(summary.Messages, err.Error())
 			break
 		}
-		lastGuard = guard
 		batchFailed := false
 		directories := append([]string(nil), batch.Directories...)
 		sort.SliceStable(directories, func(i, j int) bool {
@@ -659,10 +664,19 @@ func (e *Engine) RestoreOriginal(ctx context.Context, root string, log LogFunc, 
 			progress(processed, total, fmt.Sprintf("已恢复第 %d/%d 个生成批次", completed, len(snapshot.Batches)))
 		}
 	}
-	if completed == len(snapshot.Batches) && !summary.Cancelled && summary.Failed == 0 && lastGuard != nil {
-		if err := lastGuard.Unlink(filepath.Join(root, RecoveryFileName)); err != nil {
+	if completed == len(snapshot.Batches) && !summary.Cancelled && summary.Failed == 0 {
+		configPath := filepath.Join(root, RecoveryFileName)
+		guard, err := NewWriteGuard(root, map[string]struct{}{pathKey(configPath): {}}, nil, nil, nil)
+		if err == nil {
+			err = guard.Unlink(configPath)
+		}
+		if err != nil {
 			summary.Failed++
-			summary.Messages = append(summary.Messages, "完整恢复后清理配置失败："+err.Error())
+			message := "完整恢复后清理配置失败：" + err.Error()
+			summary.Messages = append(summary.Messages, message)
+			if log != nil {
+				log(message)
+			}
 		} else {
 			summary.OK++
 			processed++

@@ -44,8 +44,9 @@ func applyAction(action *Action, guard *WriteGuard) error {
 }
 
 type actionResult struct {
-	action *Action
-	err    error
+	action    *Action
+	err       error
+	cancelled bool
 }
 
 func (e *Engine) RunGeneration(ctx context.Context, album *Album, actions []*Action, threads int, log LogFunc, progress ProgressFunc) JobSummary {
@@ -103,6 +104,10 @@ func (e *Engine) RunActions(ctx context.Context, name string, album *Album, acti
 			if action.Phase != phase {
 				continue
 			}
+			if ctx.Err() != nil {
+				summary.Cancelled = true
+				break
+			}
 			if action.Group != "" && failedGroups[action.Group] {
 				skippedDuringRun++
 				message := action.Desc + "：同条目已有动作失败，已跳过后续处理"
@@ -115,6 +120,9 @@ func (e *Engine) RunActions(ctx context.Context, name string, album *Album, acti
 			}
 		}
 		if len(candidates) == 0 {
+			if summary.Cancelled {
+				break
+			}
 			continue
 		}
 		results := make(chan actionResult, len(candidates))
@@ -124,8 +132,17 @@ func (e *Engine) RunActions(ctx context.Context, name string, album *Album, acti
 			wait.Add(1)
 			go func(action *Action) {
 				defer wait.Done()
-				semaphore <- struct{}{}
-				defer func() { <-semaphore }()
+				select {
+				case semaphore <- struct{}{}:
+					defer func() { <-semaphore }()
+				case <-ctx.Done():
+					results <- actionResult{action: action, cancelled: true}
+					return
+				}
+				if ctx.Err() != nil {
+					results <- actionResult{action: action, cancelled: true}
+					return
+				}
 				results <- actionResult{action: action, err: applyAction(action, guard)}
 			}(action)
 		}
@@ -133,7 +150,9 @@ func (e *Engine) RunActions(ctx context.Context, name string, album *Album, acti
 		close(results)
 		for result := range results {
 			action := result.action
-			if result.err != nil {
+			if result.cancelled {
+				skippedDuringRun++
+			} else if result.err != nil {
 				summary.Failed++
 				if action.Group != "" {
 					failedGroups[action.Group] = true
@@ -160,6 +179,10 @@ func (e *Engine) RunActions(ctx context.Context, name string, album *Album, acti
 			if log != nil {
 				log("剧集目录改名失败，已跳过后续所有写盘动作")
 			}
+			break
+		}
+		if ctx.Err() != nil {
+			summary.Cancelled = true
 			break
 		}
 	}

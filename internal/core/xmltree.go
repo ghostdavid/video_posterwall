@@ -25,7 +25,7 @@ func parseXML(text string) (*xmlNode, error) {
 	var root *xmlNode
 	stack := []*xmlNode{}
 	for {
-		token, err := decoder.Token()
+		token, err := decoder.RawToken()
 		if err == io.EOF {
 			break
 		}
@@ -40,12 +40,19 @@ func parseXML(text string) (*xmlNode, error) {
 				parent.Parts = append(parent.Parts, xmlPart{child: node})
 			} else if root == nil {
 				root = node
+			} else {
+				return nil, fmt.Errorf("XML 存在多个根节点")
 			}
 			stack = append(stack, node)
 		case xml.EndElement:
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				return nil, fmt.Errorf("XML 结束标签 %s 没有对应开始标签", value.Name.Local)
 			}
+			current := stack[len(stack)-1]
+			if current.Name != value.Name {
+				return nil, fmt.Errorf("XML 结束标签 %s 与开始标签 %s 不匹配", value.Name.Local, current.Name.Local)
+			}
+			stack = stack[:len(stack)-1]
 		case xml.CharData:
 			if len(stack) > 0 {
 				parent := stack[len(stack)-1]
@@ -60,6 +67,9 @@ func parseXML(text string) (*xmlNode, error) {
 	}
 	if root == nil {
 		return nil, fmt.Errorf("XML 没有根节点")
+	}
+	if len(stack) > 0 {
+		return nil, fmt.Errorf("XML 开始标签 %s 未闭合", stack[len(stack)-1].Name.Local)
 	}
 	return root, nil
 }
@@ -202,14 +212,21 @@ func (n *xmlNode) Serialize() string {
 	return buffer.String()
 }
 
+func qualifiedXMLName(name xml.Name) string {
+	if name.Space != "" {
+		return name.Space + ":" + name.Local
+	}
+	return name.Local
+}
+
 func (n *xmlNode) writeXML(buffer *bytes.Buffer, depth int) {
 	indent := strings.Repeat("  ", depth)
 	buffer.WriteString(indent)
 	buffer.WriteByte('<')
-	buffer.WriteString(n.Name.Local)
+	buffer.WriteString(qualifiedXMLName(n.Name))
 	for _, attr := range n.Attrs {
 		buffer.WriteByte(' ')
-		buffer.WriteString(attr.Name.Local)
+		buffer.WriteString(qualifiedXMLName(attr.Name))
 		buffer.WriteString(`="`)
 		_ = xml.EscapeText(buffer, []byte(attr.Value))
 		buffer.WriteByte('"')
@@ -236,7 +253,7 @@ func (n *xmlNode) writeXML(buffer *bytes.Buffer, depth int) {
 		buffer.WriteString(indent)
 	}
 	buffer.WriteString("</")
-	buffer.WriteString(n.Name.Local)
+	buffer.WriteString(qualifiedXMLName(n.Name))
 	buffer.WriteByte('>')
 }
 

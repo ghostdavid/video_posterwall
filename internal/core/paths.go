@@ -51,16 +51,26 @@ func resolvedInside(root, path string) (string, error) {
 		return "", err
 	}
 	absolute := absolutePath(path)
-	resolved, err := filepath.EvalSymlinks(absolute)
-	if err != nil {
+	candidate := absolute
+	var missing []string
+	var resolved string
+	for {
+		resolved, err = filepath.EvalSymlinks(candidate)
+		if err == nil {
+			for index := len(missing) - 1; index >= 0; index-- {
+				resolved = filepath.Join(resolved, missing[index])
+			}
+			break
+		}
 		if !os.IsNotExist(err) {
 			return "", err
 		}
-		parent, parentErr := filepath.EvalSymlinks(filepath.Dir(absolute))
-		if parentErr != nil {
-			return "", parentErr
+		parent := filepath.Dir(candidate)
+		if parent == candidate {
+			return "", err
 		}
-		resolved = filepath.Join(parent, filepath.Base(absolute))
+		missing = append(missing, filepath.Base(candidate))
+		candidate = parent
 	}
 	relative, err := filepath.Rel(root, resolved)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
@@ -69,13 +79,20 @@ func resolvedInside(root, path string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-func readTextFile(path string) (string, bool) {
-	if !isFile(path) {
-		return "", false
+func readTextFile(path string) (string, bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", true, fmt.Errorf("NFO 路径不是普通文件：%s", path)
 	}
 	payload, err := os.ReadFile(path)
 	if err != nil {
-		return "", false
+		return "", true, err
 	}
-	return strings.ToValidUTF8(string(payload), "�"), true
+	return strings.ToValidUTF8(string(payload), "�"), true, nil
 }

@@ -338,7 +338,10 @@ func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
 			return nil, err
 		}
 		episode.NFOPath = filepath.Join(episode.SeasonDir, nfoName)
-		existing, found := readTextFile(episode.NFOPath)
+		existing, found, readErr := readTextFile(episode.NFOPath)
+		if readErr != nil {
+			return nil, fmt.Errorf("读取单集 NFO 失败：%w", readErr)
+		}
 		if !found || existing == "" {
 			existing = episode.ExistingNFOText
 		}
@@ -369,7 +372,11 @@ func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
 	if len(originalNames) > 0 {
 		identitySeed += "\n" + strings.Join(originalNames, "\n")
 	}
-	album.TVShowNFO, err = BuildTVShowNFO(album.ShowName, readTextOrEmpty(filepath.Join(album.Root, TVShowName)), album.SeasonCount, LocalSeriesID(identitySeed))
+	rootNFOText, _, readErr := readTextFile(filepath.Join(album.Root, TVShowName))
+	if readErr != nil {
+		return nil, fmt.Errorf("读取根 NFO 失败：%w", readErr)
+	}
+	album.TVShowNFO, err = BuildTVShowNFO(album.ShowName, rootNFOText, album.SeasonCount, LocalSeriesID(identitySeed))
 	if err != nil {
 		return nil, err
 	}
@@ -431,10 +438,14 @@ func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
 		if isFile(legacy) && (removing || album.SeasonPlannedPoster[number] || isFile(named)) {
 			builder.add(phasePoster, "delete", legacy, "", nil, fmt.Sprintf("清理旧版重复季封面 %s/%s", filepath.Base(directory), PosterName), "")
 		}
-		if isFile(oldRoot) {
+		if isFile(oldRoot) && (removing || album.SeasonPlannedPoster[number] || isFile(named)) {
 			builder.add(phasePoster, "delete", oldRoot, "", nil, "清理旧位置季封面 "+filepath.Base(oldRoot), "")
 		}
-		album.SeasonNFOs[number] = BuildSeasonNFO(number, album.ShowName, readTextOrEmpty(filepath.Join(directory, SeasonNFOName)), seriesIdentity)
+		seasonNFOText, _, readErr := readTextFile(filepath.Join(directory, SeasonNFOName))
+		if readErr != nil {
+			return nil, fmt.Errorf("读取第 %d 季 NFO 失败：%w", number, readErr)
+		}
+		album.SeasonNFOs[number] = BuildSeasonNFO(number, album.ShowName, seasonNFOText, seriesIdentity)
 	}
 	builder.add(phaseNFO, "write", filepath.Join(album.Root, TVShowName), "", []byte(album.TVShowNFO), "写入/更新 "+TVShowName+"（剧集名："+album.ShowName+"）", "")
 	for number := 1; number <= album.SeasonCount; number++ {
@@ -532,9 +543,4 @@ func appendUnique(values []string, value string) []string {
 		}
 	}
 	return append(values, value)
-}
-
-func readTextOrEmpty(path string) string {
-	text, _ := readTextFile(path)
-	return text
 }

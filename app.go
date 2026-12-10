@@ -32,8 +32,9 @@ type Snapshot struct {
 }
 
 type layoutItem struct {
-	identity string
-	season   int
+	identity         string
+	fallbackIdentity string
+	season           int
 }
 
 type App struct {
@@ -161,13 +162,23 @@ func (a *App) Cancel() {
 	}
 }
 
+func fallbackLayoutIdentity(episode *core.Episode) string {
+	if episode.OriginalVideoName != "" {
+		return "name:" + strings.ToLower(episode.OriginalVideoName) + "|dir:" + episode.SourceKey
+	}
+	if episode.Video != nil {
+		return "path:" + strings.ToLower(filepath.Clean(episode.Video.Path))
+	}
+	return ""
+}
+
 func captureLayout(album *core.Album) []layoutItem {
 	if album == nil {
 		return nil
 	}
 	result := make([]layoutItem, 0, len(album.Episodes))
 	for _, episode := range album.Episodes {
-		result = append(result, layoutItem{identity: episode.Identity(), season: episode.Season})
+		result = append(result, layoutItem{identity: episode.Identity(), fallbackIdentity: fallbackLayoutIdentity(episode), season: episode.Season})
 	}
 	return result
 }
@@ -179,33 +190,42 @@ func restoreLayout(album *core.Album, layout []layoutItem, seasonCount int) {
 	order := map[string]int{}
 	seasons := map[string]int{}
 	for index, item := range layout {
-		if _, found := order[item.identity]; !found {
-			order[item.identity] = index
-		}
-		if _, found := seasons[item.identity]; !found {
-			seasons[item.identity] = item.season
+		for _, key := range []string{item.identity, item.fallbackIdentity} {
+			if key == "" {
+				continue
+			}
+			if _, found := order[key]; !found {
+				order[key] = index
+			}
+			if _, found := seasons[key]; !found {
+				seasons[key] = item.season
+			}
 		}
 	}
+	orders := map[*core.Episode]int{}
 	for _, episode := range album.Episodes {
-		if season, found := seasons[episode.Identity()]; found {
+		identity := episode.Identity()
+		fallback := fallbackLayoutIdentity(episode)
+		episodeOrder := 1 << 30
+		if index, found := order[identity]; found {
+			episodeOrder = index
+		} else if index, found := order[fallback]; found {
+			episodeOrder = index
+		}
+		if season, found := seasons[identity]; found {
+			episode.Season = min(max(1, season), seasonCount)
+		} else if season, found := seasons[fallback]; found {
 			episode.Season = min(max(1, season), seasonCount)
 		}
+		orders[episode] = episodeOrder
 	}
 	sort.SliceStable(album.Episodes, func(i, j int) bool {
 		left, right := album.Episodes[i], album.Episodes[j]
 		if left.Season != right.Season {
 			return left.Season < right.Season
 		}
-		leftOrder, leftFound := order[left.Identity()]
-		rightOrder, rightFound := order[right.Identity()]
-		if !leftFound {
-			leftOrder = 1 << 30
-		}
-		if !rightFound {
-			rightOrder = 1 << 30
-		}
-		if leftOrder != rightOrder {
-			return leftOrder < rightOrder
+		if orders[left] != orders[right] {
+			return orders[left] < orders[right]
 		}
 		return left.Order < right.Order
 	})

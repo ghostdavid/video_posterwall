@@ -279,10 +279,7 @@ func probeMKV(path string, out *videoMetadata) error {
 	walk(0, len(buffer), 0)
 	if durationRaw > 0 {
 		seconds := durationRaw * scale / 1e9
-		if seconds < 10 && durationRaw > 60 {
-			seconds = durationRaw
-		}
-		if seconds >= 1 && seconds < 86400 {
+		if seconds > 0 && seconds < 86400 {
 			out.duration = seconds
 		}
 	}
