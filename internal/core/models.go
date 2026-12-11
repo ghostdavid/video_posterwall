@@ -11,7 +11,7 @@ import (
 const (
 	AppName          = "视频专辑海报墙生成器"
 	AppNameEn        = "video_posterwall"
-	AppVersion       = "2.2.2"
+	AppVersion       = "2.3.0"
 	PosterName       = "poster.jpg"
 	TVShowName       = "tvshow.nfo"
 	SeasonNFOName    = "season.nfo"
@@ -218,6 +218,7 @@ type Album struct {
 	TVShowNFO           string         `json:"-"`
 	SeasonNFOs          map[int]string `json:"-"`
 	SeasonPlannedPoster map[int]bool   `json:"-"`
+	PlacementErrors     []string       `json:"placement_errors"`
 	Plan                []*Action      `json:"plan"`
 	Warnings            []string       `json:"warnings"`
 	ScanErrors          []string       `json:"scan_errors"`

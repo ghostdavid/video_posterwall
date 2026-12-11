@@ -2,7 +2,7 @@
   "name": "video_posterwall",
   "slug": "video-posterwall",
   "identifier": "com.mygo.videoposterwall",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "copyright": "CC BY-NC-SA 4.0",
   "license": "CC-BY-NC-SA-4.0",
   "icon": "build/appicon.png",

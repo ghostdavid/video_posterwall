@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"video_posterwall_go/internal/core"
 )
@@ -24,73 +25,80 @@ type nativeUI struct {
 	app    *App
 	window *mygo.Window
 
-	root           string
-	showName       string
-	showNameDirty  bool
-	showNameEdited time.Time
-	seasonCount    float64
-	threadCount    float64
-	threadAuto     bool
-	settings       core.Settings
-	loadedRoot     string
-	localStatus    string
-
-	albumCompletion int
-	lastCompletion  int
-	currentAlbum    *core.Album
-	selectedRow     int
-	rows            []episodeRow
-	checked         map[string]bool
-	table           ui.ListState
-	detailTable     ui.ListState
-	logs            ui.ListState
-	tab             int
-	splitHorizontal float32
-	splitVertical   float32
-
-	seasonChoice       string
-	seasonChoiceNumber int
-	showAlbumDetail    bool
-	albumSelectionKey  string
-	detailPreview      previewSlot
-	pickerBusy         bool
+	snapshot          *ui.Signal[Snapshot]
+	root              *ui.Signal[string]
+	showName          *ui.Signal[string]
+	showNameDirty     bool
+	showNameEdited    time.Time
+	seasonCount       *ui.Signal[float64]
+	threadCount       *ui.Signal[float64]
+	threadAuto        *ui.Signal[bool]
+	settings          *ui.Signal[core.Settings]
+	loadedRoot        string
+	localStatus       *ui.Signal[string]
+	albumCompletion   int
+	lastCompletion    int
+	rows              *ui.Signal[[]episodeRow]
+	selectedKey       *ui.Signal[string]
+	checked           *ui.Signal[map[string]bool]
+	tableLayout       *ui.Signal[ui.TableLayout]
+	tab               *ui.Signal[int]
+	splitHorizontal   *ui.Signal[float32]
+	splitVertical     *ui.Signal[float32]
+	showAlbumDetail   *ui.Signal[bool]
+	albumSelectionKey string
+	pickerBusy        *ui.Signal[bool]
 
 	dialogQueue        []dialogRequest
 	dialog             *dialogRequest
-	dialogOpen         bool
+	dialogResult       int
+	dialogRevision     *ui.Signal[int]
+	dialogOpen         *ui.Signal[bool]
 	closePromptPending bool
 	closeApproved      bool
 }
 
 func newNativeUI(app *App) *nativeUI {
-	settings := cloneSettings(app.Snapshot().Settings)
-	u := &nativeUI{
-		app:             app,
-		settings:        settings,
-		seasonCount:     float64(max(1, settings.SeasonCount)),
-		threadCount:     float64(core.NormalizeThreads(settings.Threads)),
-		threadAuto:      settings.Threads <= 0,
-		selectedRow:     -1,
-		albumCompletion: -1,
-		checked:         map[string]bool{},
-		splitHorizontal: nativeSplitDefault,
-		splitVertical:   54,
+	return &nativeUI{app: app, albumCompletion: -1}
+}
+
+func (u *nativeUI) initSignals() {
+	snapshot := u.app.Snapshot()
+	settings := cloneSettings(snapshot.Settings)
+	initialRoot, initialShowName := "", ""
+	initialSeasonCount := max(1, settings.SeasonCount)
+	if snapshot.Album != nil {
+		u.albumCompletion = snapshot.Job.Completion
+		u.loadedRoot = snapshot.Album.Root
+		initialRoot = snapshot.Album.Root
+		initialShowName = snapshot.Album.ShowName
+		initialSeasonCount = snapshot.Album.SeasonCount
 	}
-	u.resetTable()
-	u.detailTable.RowHeight = 28
-	u.detailTable.VirtualColumns = true
-	u.logs.FollowEnd = true
-	return u
+	u.snapshot = ui.NewSignalFunc(snapshot, nil)
+	u.root = ui.NewSignal(initialRoot)
+	u.showName = ui.NewSignal(initialShowName)
+	u.seasonCount = ui.NewSignal(float64(initialSeasonCount))
+	u.threadCount = ui.NewSignal(float64(core.NormalizeThreads(settings.Threads)))
+	u.threadAuto = ui.NewSignal(settings.Threads <= 0)
+	u.settings = ui.NewSignalFunc(settings, nil)
+	u.localStatus = ui.NewSignal("")
+	u.rows = ui.NewSignalFunc(buildEpisodeRows(snapshot.Album), nil)
+	u.selectedKey = ui.NewSignal("")
+	u.checked = ui.NewSignalFunc(map[string]bool{}, nil)
+	u.tableLayout = ui.NewSignalFunc(ui.TableLayout{}, ui.TableLayout.Equal)
+	u.tab = ui.NewSignal(0)
+	u.splitHorizontal = ui.NewSignal(float32(nativeSplitDefault))
+	u.splitVertical = ui.NewSignal(float32(54))
+	u.showAlbumDetail = ui.NewSignal(false)
+	u.pickerBusy = ui.NewSignal(false)
+	u.dialogRevision = ui.NewSignal(0)
+	u.dialogOpen = ui.NewSignal(false)
+	u.lastCompletion = snapshot.Job.Completion
 }
 
 func (u *nativeUI) resetTable() {
-	u.selectedRow = -1
-	u.table = ui.ListState{
-		Selected:       &u.selectedRow,
-		KeepAccent:     true,
-		VirtualColumns: true,
-		RowHeight:      34,
-	}
+	u.selectedKey.Set("")
+	u.tableLayout.Set(ui.TableLayout{})
 }
 
 func cloneSettings(settings core.Settings) core.Settings {
@@ -107,19 +115,33 @@ func cloneSeasonPosters(posters map[int]string) map[int]string {
 	return result
 }
 
+func (u *nativeUI) updateSettings(update func(*core.Settings)) {
+	settings := cloneSettings(u.settings.Peek())
+	update(&settings)
+	u.settings.Set(settings)
+}
+
 func (u *nativeUI) busy() bool {
-	return u.pickerBusy || u.app.IsBusy()
+	return u.pickerBusy.Peek() || u.app.IsBusy()
+}
+
+func (u *nativeUI) busyBinding() bool {
+	return u.pickerBusy.Get() || u.snapshot.Get().Job.Busy
+}
+
+func (u *nativeUI) albumUnavailable() bool {
+	return u.busyBinding() || u.snapshot.Get().Album == nil
 }
 
 func (u *nativeUI) readSettings(forceShowName bool) core.Settings {
-	settings := cloneSettings(u.settings)
+	settings := cloneSettings(u.settings.Peek())
 	settings.Backend = "cpu"
 	settings.Threads = 0
-	if !u.threadAuto {
-		settings.Threads = core.NormalizeThreads(int(u.threadCount))
+	if !u.threadAuto.Peek() {
+		settings.Threads = core.NormalizeThreads(int(u.threadCount.Peek()))
 	}
-	settings.SeasonCount = min(99, max(1, int(u.seasonCount)))
-	settings.ShowName = strings.TrimSpace(u.showName)
+	settings.SeasonCount = min(99, max(1, int(u.seasonCount.Peek())))
+	settings.ShowName = strings.TrimSpace(u.showName.Peek())
 	settings.ShowNameSet = forceShowName || u.showNameDirty
 	if settings.SeasonPosters == nil {
 		settings.SeasonPosters = map[int]string{}
@@ -140,13 +162,35 @@ func (u *nativeUI) syncAlbum(snapshot Snapshot) {
 	}
 	u.albumCompletion = snapshot.Job.Completion
 	u.loadedRoot = snapshot.Album.Root
-	u.settings = cloneSettings(snapshot.Settings)
-	u.root = snapshot.Album.Root
-	u.showName = snapshot.Album.ShowName
-	u.seasonCount = float64(snapshot.Album.SeasonCount)
-	u.threadCount = float64(core.NormalizeThreads(snapshot.Settings.Threads))
-	u.threadAuto = snapshot.Settings.Threads <= 0
+	u.settings.Set(cloneSettings(snapshot.Settings))
+	u.root.Set(snapshot.Album.Root)
+	u.showName.Set(snapshot.Album.ShowName)
+	u.seasonCount.Set(float64(snapshot.Album.SeasonCount))
+	u.threadCount.Set(float64(core.NormalizeThreads(snapshot.Settings.Threads)))
+	u.threadAuto.Set(snapshot.Settings.Threads <= 0)
 	u.showNameDirty = false
+}
+
+func (u *nativeUI) applySnapshot(snapshot Snapshot) {
+	if u.snapshot == nil {
+		return
+	}
+	if snapshot.Album != nil && u.albumCompletion != snapshot.Job.Completion {
+		u.syncAlbum(snapshot)
+	}
+	u.snapshot.Set(snapshot)
+	u.rows.Set(buildEpisodeRows(snapshot.Album))
+	if snapshot.Job.Completion != u.lastCompletion {
+		u.lastCompletion = snapshot.Job.Completion
+		u.handleCompletion(snapshot)
+		snapshot = u.app.Snapshot()
+		u.snapshot.Set(snapshot)
+		u.rows.Set(buildEpisodeRows(snapshot.Album))
+	}
+}
+
+func (u *nativeUI) refresh() {
+	u.applySnapshot(u.app.Snapshot())
 }
 
 func (u *nativeUI) episodePanelWidth(windowWidth float32) float32 {
@@ -155,193 +199,183 @@ func (u *nativeUI) episodePanelWidth(windowWidth float32) float32 {
 		return contentWidth
 	}
 	splitWidth := max(0, contentWidth-nativeSplitGap)
-	panelWidth := splitWidth * u.splitHorizontal / 100
+	panelWidth := splitWidth * u.splitHorizontal.Get() / 100
 	if maximum := splitWidth - nativeSplitSecondMin; maximum >= nativeSplitFirstMin {
 		panelWidth = min(max(panelWidth, nativeSplitFirstMin), maximum)
 	}
 	return panelWidth
 }
 
-func (u *nativeUI) view(c *ui.Context) {
-	setNativeTheme(c)
-	snapshot := u.app.Snapshot()
-	if snapshot.Album != nil && u.albumCompletion != snapshot.Job.Completion {
-		u.syncAlbum(snapshot)
+func (u *nativeUI) view() {
+	if u.snapshot == nil {
+		u.initSignals()
 	}
-	if snapshot.Job.Completion != u.lastCompletion {
-		u.lastCompletion = snapshot.Job.Completion
-		u.handleCompletion(snapshot)
-		snapshot = u.app.Snapshot()
-	}
-	u.updateShowNamePreview(c, snapshot)
-	u.currentAlbum = snapshot.Album
-	u.rows = buildEpisodeRows(snapshot.Album)
-	u.table.Key = func(row int) any { return u.rows[row].key }
-	u.table.Label = func(row int) string { return u.rows[row].label }
-
-	ui.Column(c).Fill().Padding(nativeMainPadding).Gap(7).Background(c.Theme().Background).Children(func() {
-		u.settingsView(c, snapshot)
-		u.actionsView(c, snapshot)
-		first := func() { u.episodePanel(c, snapshot) }
-		second := func() { u.detailsPanel(c, snapshot) }
-		width, _ := c.Size()
-		if width < nativeVerticalLayoutMax {
-			ui.SplitVerticalPercent(c, &u.splitVertical, first, second).
-				SplitLimits(ui.SplitLimits{FirstMin: 200, SecondMin: 180}).SplitReset(54).SplitGap(nativeSplitGap).Grow(1).MinHeight(0)
-		} else {
-			ui.SplitPercent(c, &u.splitHorizontal, first, second).
-				SplitLimits(ui.SplitLimits{FirstMin: nativeSplitFirstMin, SecondMin: nativeSplitSecondMin}).SplitReset(nativeSplitDefault).SplitGap(nativeSplitGap).Grow(1).MinHeight(0)
-		}
-		u.footerView(c, snapshot)
-		if author := strings.TrimSpace(snapshot.Author); author != "" {
-			ui.Text(c, author).FontSize(11).TextColor(c.Theme().TextMuted).AlignSelf(ui.End).SingleLine()
-		}
+	c := ui.Current()
+	setNativeTheme()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(nativeMainPadding), s.Gap(7), s.Background(s.Palette.Background)).Children(func() {
+		u.settingsView()
+		u.actionsView()
+		first := func() { u.episodePanel() }
+		second := func() { u.detailsPanel() }
+		ui.Dynamic(func() {
+			if c.Size().Get().Width < nativeVerticalLayoutMax {
+				ui.SplitVerticalPercent(u.splitVertical, first, second).
+					Limits(ui.SplitLimits{FirstMin: 200, SecondMin: 180}).Reset(54).Gap(nativeSplitGap).Style(s.Grow(1), s.MinHeight(0))
+			} else {
+				ui.SplitPercent(u.splitHorizontal, first, second).
+					Limits(ui.SplitLimits{FirstMin: nativeSplitFirstMin, SecondMin: nativeSplitSecondMin}).Reset(nativeSplitDefault).Gap(nativeSplitGap).Style(s.Grow(1), s.MinHeight(0))
+			}
+		})
+		u.footerView()
+		ui.Show(func() bool { return strings.TrimSpace(u.snapshot.Get().Author) != "" }, func() {
+			ui.Text(func() string { return strings.TrimSpace(u.snapshot.Get().Author) }).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.AlignSelf(s.End), s.SingleLine(true))
+		})
 	})
-	u.dialogView(c)
+	u.dialogView()
 }
 
-func setNativeTheme(c *ui.Context) {
-	theme := *ui.LightTheme().WithAccent(ui.Hex("#1f5aa6"))
-	theme.Background = ui.Hex("#f3f6fa")
-	theme.Surface = ui.Hex("#ffffff")
-	theme.SurfaceHover = ui.Hex("#edf4fc")
-	theme.SurfacePressed = ui.Hex("#e4f0fc")
-	theme.Border = ui.Hex("#b8c4d1")
-	theme.Text = ui.Hex("#1d2733")
-	theme.TextMuted = ui.Hex("#657384")
-	theme.Danger = ui.Hex("#a12b28")
+func setNativeTheme() {
+	c := ui.Current()
+	theme := *ui.LightTheme().WithAccent(s.Hex("#1f5aa6"))
+	theme.Background = s.Hex("#f3f6fa")
+	theme.Surface = s.Hex("#ffffff")
+	theme.SurfaceHover = s.Hex("#edf4fc")
+	theme.SurfacePressed = s.Hex("#e4f0fc")
+	theme.Border = s.Hex("#b8c4d1")
+	theme.Text = s.Hex("#1d2733")
+	theme.TextMuted = s.Hex("#657384")
+	theme.Danger = s.Hex("#a12b28")
 	theme.Font = "Microsoft YaHei UI"
 	theme.FontSize = 13
 	theme.Spacing = 3
 	theme.ScrollbarStyle = ui.ScrollbarStyle{
 		TrackWidth: 12, ThumbWidth: 8, MinLength: 24,
-		Track: ui.Hex("#e9eef4"), Thumb: ui.Hex("#9caec1"),
+		Track: s.Hex("#e9eef4"), Thumb: s.Hex("#9caec1"),
 	}
 	c.SetTheme(&theme)
 }
 
-func (u *nativeUI) settingsView(c *ui.Context, snapshot Snapshot) {
-	busy := u.busy()
-	ui.Column(c).Padding(8, 10).Gap(6).Radius(5).Background(c.Theme().Surface).Border(1, ui.Hex("#d2dbe5")).Children(func() {
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "专辑目录").Width(66).TextAlign(ui.End)
-			if ui.TextInput(c, &u.root).Placeholder("选择或粘贴包含视频与同名封面的专辑文件夹").Label("专辑目录").Grow(1).Disabled(busy).Submitted() {
+func (u *nativeUI) settingsView() {
+	ui.Column().Style(s.Padding(8, 10), s.Gap(6), s.Radius(5), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Hex("#d2dbe5"))).Children(func() {
+		ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
+			ui.Text("专辑目录").Style(s.Width(66), s.TextAlign(s.End))
+			ui.TextInput(u.root).Placeholder("选择或粘贴包含视频与同名封面的专辑文件夹").OnSubmit(func() {
 				u.loadAlbum(false, "")
-			}
-			if ui.Button(c, "选择文件夹…").Disabled(busy).Clicked() {
+			}).Label("专辑目录").Style(s.Grow(1)).Disabled(u.busyBinding)
+			ui.Button("选择文件夹…").Disabled(u.busyBinding).OnClick(func() {
 				u.chooseDirectory()
-			}
-			if ui.Button(c, "重新载入").Disabled(busy).Clicked() {
+			})
+			ui.Button("重新载入").Disabled(u.busyBinding).OnClick(func() {
 				u.loadAlbum(false, "")
-			}
+			})
 		})
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "剧集名").Width(66).TextAlign(ui.End)
-			if ui.TextInput(c, &u.showName).Placeholder("生成时用作目录和 SxxEyy 文件名前缀").Label("剧集名").Grow(1).Disabled(busy).Changed() {
+		ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
+			ui.Text("剧集名").Style(s.Width(66), s.TextAlign(s.End))
+			ui.TextInput(u.showName).Placeholder("生成时用作目录和 SxxEyy 文件名前缀").Label("剧集名").OnChange(func() {
 				u.showNameDirty = true
 				u.showNameEdited = time.Now()
-			}
+				c := ui.Current()
+				c.After(350*time.Millisecond, func() {
+					if u.showNameDirty && time.Since(u.showNameEdited) >= 350*time.Millisecond && u.snapshot.Peek().Album != nil && !u.busy() {
+						u.showNameDirty = false
+						u.preview(false)
+					}
+				})
+			}).Style(s.Grow(1)).Disabled(u.busyBinding)
 		})
 	})
 }
 
-func (u *nativeUI) actionsView(c *ui.Context, snapshot Snapshot) {
-	busy := u.busy()
-	album := snapshot.Album
-	windowWidth, _ := c.Size()
-	rowWidth := max(float32(1260), windowWidth-2*nativeMainPadding)
-	ui.ScrollHorizontal(c).FillWidth().Children(func() {
-		ui.Row(c).Width(rowWidth).Gap(7).AlignItems(ui.Center).Children(func() {
-			if ui.PrimaryButton(c, "开始生成").Padding(4, 20).Disabled(busy || album == nil).Clicked() {
+func (u *nativeUI) actionsView() {
+	ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill)).Children(func() {
+		ui.Row().Style(s.Width(func() float32 {
+			width := ui.Current().Size().Get().Width
+			return max(float32(1260), width-2*nativeMainPadding)
+		}), s.Gap(7), s.Align(s.Center)).Children(func() {
+			ui.PrimaryButton("开始生成").Style(s.Padding(4, 20)).Disabled(u.albumUnavailable).OnClick(func() {
 				u.generate()
-			}
-			if ui.Button(c, "恢复原始目录结构").Disabled(busy || album == nil).Clicked() {
+			})
+			ui.Button("恢复原始目录结构").Disabled(u.albumUnavailable).OnClick(func() {
 				u.restoreOriginal()
-			}
-			if ui.Button(c, "停止").Disabled(!snapshot.Job.Busy).Clicked() {
+			})
+			ui.Button("停止").Disabled(func() bool { return !u.snapshot.Get().Job.Busy }).OnClick(func() {
 				u.app.Cancel()
-			}
-			ui.Text(c, "线程数").Padding(0, 4)
-			if ui.NumberInput(c, &u.threadCount, 1, 64, 1).Label("多线程数").Width(76).Disabled(busy).Changed() {
-				u.threadAuto = false
-				u.settings.Threads = core.NormalizeThreads(int(u.threadCount))
-				u.localStatus = fmt.Sprintf("线程数已设为 %d，将在后续任务中生效", u.settings.Threads)
-			}
-			if ui.Button(c, "恢复自动设置").Disabled(busy || u.threadAuto).Clicked() {
-				u.threadAuto = true
-				u.threadCount = float64(core.DefaultThreads())
-				u.settings.Threads = 0
-				u.localStatus = fmt.Sprintf("已恢复自动线程设置（当前机器默认 %d）", core.DefaultThreads())
-			}
-			ui.Spacer(c).MinWidth(12)
-			if ui.Button(c, "显示专辑封面").Disabled(busy || album == nil).Clicked() {
-				u.showAlbumDetail = true
+			})
+			ui.Text("季数").Style(s.Padding(0, 4))
+			ui.NumberInput(u.seasonCount, 1, 99, 1).Label("季数").OnChange(func() {
+				u.preview(false)
+			}).Style(s.Width(82)).Disabled(u.busyBinding)
+			ui.Spacer().Style(s.MinWidth(12))
+			ui.Button("显示专辑封面").Disabled(u.albumUnavailable).OnClick(func() {
+				u.showAlbumDetail.Set(true)
 				u.albumSelectionKey = ""
 				if episode := u.selectedEpisode(); episode != nil {
 					u.albumSelectionKey = episode.Key
 				}
-				u.selectedRow = -1
-				u.tab = 0
-			}
-			if ui.Button(c, "使用选中条目作为专辑封面").Disabled(busy || album == nil).Clicked() {
+				u.selectedKey.Set("")
+				u.tab.Set(0)
+			})
+			ui.Button("使用选中条目作为专辑封面").Disabled(u.albumUnavailable).OnClick(func() {
 				u.useSelectedPoster()
-			}
-			if ui.Button(c, "自定义专辑封面图").Disabled(busy || album == nil).Clicked() {
+			})
+			ui.Button("自定义专辑封面图").Disabled(u.albumUnavailable).OnClick(func() {
 				u.chooseImage(func(path string) {
-					u.settings.PosterSource = path
-					u.settings.PosterRemove = false
+					u.updateSettings(func(settings *core.Settings) {
+						settings.PosterSource = path
+						settings.PosterRemove = false
+					})
 					u.preview(false)
 				})
-			}
-			if ui.Button(c, "清除专辑封面").Disabled(busy || album == nil).Clicked() {
-				u.settings.PosterSource = ""
-				u.settings.PosterRemove = true
+			})
+			ui.Button("清除专辑封面").Disabled(u.albumUnavailable).OnClick(func() {
+				u.updateSettings(func(settings *core.Settings) {
+					settings.PosterSource = ""
+					settings.PosterRemove = true
+				})
 				u.preview(false)
-			}
+			})
 		})
 	})
 }
 
-func nativeButtonTextWidth(c *ui.Context, label string) float32 {
-	theme := c.Theme()
-	textWidth, _ := c.MeasureText(0, ui.Span{Text: label, Font: theme.Font, Size: theme.FontSize})
-	return textWidth + 2*theme.Space(3.5) + 2
+func nativeTextWidth(text string, weight s.Weight) float32 {
+	theme := ui.Current().Theme()
+	layout := ui.ShapeText(text, s.Of(s.Font(theme.Font), s.FontSize(theme.FontSize), s.FontWeight(weight)), 0)
+	return layout.Width
 }
 
-func (u *nativeUI) footerView(c *ui.Context, snapshot Snapshot) {
-	status := strings.TrimSpace(u.localStatus)
+func nativeButtonTextWidth(label string) float32 {
+	theme := ui.Current().Theme()
+	return nativeTextWidth(label, 0) + 2*theme.Space(3.5) + 2
+}
+
+func (u *nativeUI) statusText() string {
+	snapshot := u.snapshot.Get()
+	status := strings.TrimSpace(u.localStatus.Get())
 	if status == "" || snapshot.Job.Busy {
 		status = snapshot.Job.Message
 	}
 	if status == "" {
-		status = "就绪"
+		return "就绪"
 	}
-	progress := float64(snapshot.Job.Done) / float64(max(1, snapshot.Job.Total))
-	if snapshot.Job.Busy && snapshot.Job.Done == 0 {
-		progress = -1
-	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "进度").Width(36)
-		ui.Progress(c, progress).Label("任务进度").Grow(1)
-		ui.Text(c, status).Width(360).SingleLine().Tooltip(status)
-		about := "关于"
-		if ui.Button(c, about).Width(nativeButtonTextWidth(c, about)).Clicked() {
-			u.showDialog("关于", aboutText)
-		}
-	})
+	return status
 }
 
-func (u *nativeUI) updateShowNamePreview(c *ui.Context, snapshot Snapshot) {
-	if !u.showNameDirty || snapshot.Album == nil || u.busy() {
-		return
-	}
-	remaining := 350*time.Millisecond - time.Since(u.showNameEdited)
-	if remaining > 0 {
-		c.After(remaining)
-		return
-	}
-	u.showNameDirty = false
-	u.preview(false)
+func (u *nativeUI) footerView() {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text("进度").Style(s.Width(36))
+		ui.ProgressBar(func() float64 {
+			job := u.snapshot.Get().Job
+			if job.Busy && job.Done == 0 {
+				return -1
+			}
+			return float64(job.Done) / float64(max(1, job.Total))
+		}).Label("任务进度").Style(s.Grow(1))
+		ui.Text(u.statusText).Style(s.Width(360), s.SingleLine(true)).Tooltip(u.statusText)
+		ui.Button("关于").Style(s.Width(func() float32 { return nativeButtonTextWidth("关于") })).OnClick(func() {
+			u.showDialog("关于", aboutText)
+		})
+	})
 }
 
 func (u *nativeUI) preview(showError bool) bool {
@@ -351,12 +385,13 @@ func (u *nativeUI) preview(showError bool) bool {
 	}
 	settings := u.readSettings(true)
 	err := u.app.Preview(settings)
-	u.settings = cloneSettings(settings)
+	u.settings.Set(cloneSettings(settings))
 	if err != nil {
-		u.localStatus = "生成设置无效：" + err.Error()
+		u.localStatus.Set("生成设置无效：" + err.Error())
 		if showError {
 			u.showDialog("无法生成", err.Error())
 		}
+		u.refresh()
 		return false
 	}
 	planned := 0
@@ -365,7 +400,8 @@ func (u *nativeUI) preview(showError bool) bool {
 			planned++
 		}
 	}
-	u.localStatus = fmt.Sprintf("计划已更新：%d 条动作", planned)
+	u.localStatus.Set(fmt.Sprintf("计划已更新：%d 条动作", planned))
+	u.refresh()
 	return true
 }
 
@@ -375,7 +411,7 @@ func (u *nativeUI) loadAlbum(reset bool, explicitRoot string) {
 	}
 	root := strings.TrimSpace(explicitRoot)
 	if root == "" {
-		root = strings.TrimSpace(u.root)
+		root = strings.TrimSpace(u.root.Peek())
 	}
 	if root == "" {
 		u.showDialog("提示", "请先选择视频专辑文件夹，或输入专辑路径。")
@@ -384,23 +420,25 @@ func (u *nativeUI) loadAlbum(reset bool, explicitRoot string) {
 	if !reset && u.loadedRoot != "" && !samePath(root, u.loadedRoot) {
 		reset = true
 	}
-	u.root = root
+	u.root.Set(root)
 	if reset {
 		u.resetTable()
-		u.showAlbumDetail = false
+		u.showAlbumDetail.Set(false)
 		u.albumSelectionKey = ""
-		u.checked = map[string]bool{}
+		u.checked.Set(map[string]bool{})
 		u.showNameDirty = false
-		u.settings.PosterSource = ""
-		u.settings.PosterRemove = false
-		u.settings.SeasonPosters = map[int]string{}
-		u.settings.SeasonPosterRemove = nil
+		u.updateSettings(func(settings *core.Settings) {
+			settings.PosterSource = ""
+			settings.PosterRemove = false
+			settings.SeasonPosters = map[int]string{}
+			settings.SeasonPosterRemove = nil
+		})
 	}
 	u.albumCompletion = -1
-	u.localStatus = ""
+	u.localStatus.Set("")
 	settings := u.readSettings(false)
 	if err := u.app.Load(root, settings, reset); err != nil {
-		u.localStatus = err.Error()
+		u.localStatus.Set(err.Error())
 		u.showDialog("无法扫描", err.Error())
 	}
 }
@@ -416,9 +454,17 @@ func (u *nativeUI) handleCompletion(snapshot Snapshot) {
 	}
 	if job.Kind == "扫描" {
 		if snapshot.Album != nil {
-			u.localStatus = fmt.Sprintf("扫描完成：%d 个条目 / %d 季", len(snapshot.Album.Episodes), snapshot.Album.SeasonCount)
+			u.localStatus.Set(fmt.Sprintf("扫描完成：%d 个条目 / %d 季", len(snapshot.Album.Episodes), snapshot.Album.SeasonCount))
+			if len(snapshot.Album.PlacementErrors) > 0 {
+				paths := snapshot.Album.PlacementErrors
+				shown := append([]string(nil), paths[:min(8, len(paths))]...)
+				if len(paths) > len(shown) {
+					shown = append(shown, fmt.Sprintf("等共 %d 个文件", len(paths)))
+				}
+				u.showDialog("发现异常新增媒体", "以下新增视频或封面位于季目录或其它子目录，未经过本软件整理：\n"+strings.Join(shown, "\n")+"\n\n新增视频及同名封面必须放在专辑根目录。请移回根目录后重新载入；当前已阻止生成。")
+			}
 		} else {
-			u.localStatus = job.Message
+			u.localStatus.Set(job.Message)
 		}
 		return
 	}
@@ -431,7 +477,7 @@ func (u *nativeUI) handleCompletion(snapshot Snapshot) {
 		root = snapshot.Album.Root
 	}
 	if root == "" {
-		root = u.root
+		root = u.root.Peek()
 	}
 	message := fmt.Sprintf("成功 %d 条，失败 %d 条，跳过 %d 条", summary.OK, summary.Failed, summary.Skipped)
 	if summary.Cancelled {
@@ -452,10 +498,11 @@ func (u *nativeUI) handleCompletion(snapshot Snapshot) {
 }
 
 func (u *nativeUI) albumPoster(album *core.Album) (string, string, string) {
-	if source := u.settings.PosterSource; source != "" {
+	settings := u.settings.Get()
+	if source := settings.PosterSource; source != "" {
 		return "已选：" + filepath.Base(source) + "（生成时转换为 poster.jpg）", source, "无"
 	}
-	if u.settings.PosterRemove {
+	if settings.PosterRemove {
 		return "已清除：生成时删除已有 poster.jpg", "", "无"
 	}
 	if album != nil {

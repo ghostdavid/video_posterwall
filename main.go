@@ -37,7 +37,8 @@ func main() {
 			for {
 				select {
 				case <-app.changes:
-					window.Invalidate()
+					snapshot := app.Snapshot()
+					window.Update(func() { view.applySnapshot(snapshot) })
 				case <-done:
 					return
 				}

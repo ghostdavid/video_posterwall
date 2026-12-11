@@ -3,11 +3,12 @@ package main
 import (
 	"os"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"video_posterwall_go/internal/core"
 )
 
-type previewSlot struct {
+type previewState struct {
 	path    string
 	bitmap  *ui.Bitmap
 	loading bool
@@ -19,48 +20,46 @@ func fileExists(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func (u *nativeUI) showPreview(c *ui.Context, slot *previewSlot, path, empty string, width, height float32) {
-	if slot.path != path {
-		*slot = previewSlot{path: path}
+func (u *nativeUI) showPreview(path, empty string, width, height float32) *ui.Signal[previewState] {
+	state := ui.NewSignalFunc(previewState{path: path, loading: path != ""}, nil)
+	c := ui.Current()
+	active := true
+	ui.OnCleanup(func() { active = false })
+	if path != "" {
+		go func() {
+			value, err := core.LoadImage(path)
+			c.Post(func() {
+				if !active {
+					return
+				}
+				updated := previewState{path: path}
+				if err != nil {
+					updated.err = err.Error()
+				} else {
+					updated.bitmap = ui.NewBitmap(value)
+				}
+				state.Set(updated)
+			})
+		}()
 	}
-	box := ui.Box(c).Height(height).Center().Clip().Radius(4).Background(ui.Hex("#f3f6fa")).Border(1, ui.Hex("#d8e0ea"))
+	widthValue := s.Length(s.Fill)
 	if width > 0 {
-		box.Width(width)
-	} else {
-		box.FillWidth()
+		widthValue = s.Px(width)
 	}
-	if path != "" && slot.bitmap == nil && slot.err == "" && !slot.loading {
-		slot.loading = true
-		if u.window == nil {
-			slot.loading = false
-			slot.err = "预览窗口尚未就绪"
-		} else {
-			go func() {
-				value, err := core.LoadImage(path)
-				u.window.Update(func() {
-					if slot.path != path {
-						return
-					}
-					slot.loading = false
-					if err != nil {
-						slot.err = err.Error()
-						return
-					}
-					slot.bitmap = ui.NewBitmap(value)
-				})
-			}()
-		}
-	}
-	box.Children(func() {
-		switch {
-		case slot.bitmap != nil:
-			ui.Image(c, slot.bitmap).Fill().Fit(ui.Contain).Label("封面预览")
-		case slot.loading:
-			ui.Text(c, "正在读取封面…").FontSize(11).TextColor(c.Theme().TextMuted).TextAlign(ui.Center)
-		case slot.err != "":
-			ui.Text(c, "图片无法预览").FontSize(11).TextColor(c.Theme().Danger).TextAlign(ui.Center).Tooltip(slot.err)
-		default:
-			ui.Text(c, empty).FontSize(11).TextColor(c.Theme().TextMuted).TextAlign(ui.Center).Padding(4)
-		}
+	ui.Box().Style(s.Width(widthValue), s.Height(height), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip), s.Radius(4), s.Background(s.Hex("#f3f6fa")), s.BorderWidth(1), s.BorderColor(s.Hex("#d8e0ea"))).Children(func() {
+		ui.Dynamic(func() {
+			current := state.Get()
+			switch {
+			case current.bitmap != nil:
+				ui.Image(current.bitmap).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill)).Label("封面预览")
+			case current.loading:
+				ui.Text("正在读取封面…").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
+			case current.err != "":
+				ui.Text("图片无法预览").Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.TextAlign(s.Center)).Tooltip(current.err)
+			default:
+				ui.Text(empty).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center), s.Padding(4))
+			}
+		})
 	})
+	return state
 }

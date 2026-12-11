@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"video_posterwall_go/internal/core"
 )
 
 func (u *nativeUI) generate() {
@@ -34,10 +36,11 @@ func (u *nativeUI) deleteSelectedNFOs() {
 	if u.busy() || album == nil {
 		return
 	}
+	checked := u.checked.Peek()
 	seen := map[string]bool{}
 	paths := []string{}
 	for _, episode := range album.Episodes {
-		if !u.checked[episode.Key] {
+		if !checked[episode.Key] {
 			continue
 		}
 		for _, path := range []string{episode.ExistingNFOPath, episode.NFOPath} {
@@ -72,24 +75,26 @@ func (u *nativeUI) deleteSelectedNFOs() {
 func (u *nativeUI) moveSelected(delta int) {
 	episode := u.selectedEpisode()
 	if episode == nil {
-		u.localStatus = "请选中某个子视频行再调整顺序"
+		u.localStatus.Set("请选中某个子视频行再调整顺序")
 		return
 	}
 	if err := u.app.MoveEpisode(episode.Key, delta); err != nil {
-		u.localStatus = err.Error()
+		u.localStatus.Set(err.Error())
 	}
+	u.refresh()
 }
 
 func (u *nativeUI) changeSeason(key string, season int) {
 	if err := u.app.ChangeSeason(key, season); err != nil {
-		u.localStatus = err.Error()
+		u.localStatus.Set(err.Error())
 	}
+	u.refresh()
 }
 
 func (u *nativeUI) useSelectedPoster() {
 	episode := u.selectedEpisode()
-	if episode == nil && u.showAlbumDetail && u.albumSelectionKey != "" {
-		for _, row := range u.rows {
+	if episode == nil && u.showAlbumDetail.Peek() && u.albumSelectionKey != "" {
+		for _, row := range u.rows.Peek() {
 			if row.episode != nil && row.episode.Key == u.albumSelectionKey {
 				episode = row.episode
 				break
@@ -100,34 +105,42 @@ func (u *nativeUI) useSelectedPoster() {
 		u.showDialog("提示", "请先在表格中选中一个带同名封面的子视频行。")
 		return
 	}
-	u.settings.PosterSource = episode.Cover.Path
-	u.settings.PosterRemove = false
+	u.updateSettings(func(settings *core.Settings) {
+		settings.PosterSource = episode.Cover.Path
+		settings.PosterRemove = false
+	})
 	u.preview(false)
 }
 
-func (u *nativeUI) useSeasonPoster(number int) {
-	if u.seasonChoice == "" {
+func (u *nativeUI) useSeasonPoster(number int, choice string) {
+	if choice == "" {
 		u.showDialog("提示", "该季没有可选的条目封面，请用「自定义选图…」。")
 		return
 	}
-	u.settings.SeasonPosters[number] = u.seasonChoice
-	u.settings.SeasonPosterRemove = removeSeasonNumber(u.settings.SeasonPosterRemove, number)
+	u.updateSettings(func(settings *core.Settings) {
+		settings.SeasonPosters[number] = choice
+		settings.SeasonPosterRemove = removeSeasonNumber(settings.SeasonPosterRemove, number)
+	})
 	u.preview(false)
 }
 
 func (u *nativeUI) chooseSeasonPoster(number int) {
 	u.chooseImage(func(path string) {
-		u.settings.SeasonPosters[number] = path
-		u.settings.SeasonPosterRemove = removeSeasonNumber(u.settings.SeasonPosterRemove, number)
+		u.updateSettings(func(settings *core.Settings) {
+			settings.SeasonPosters[number] = path
+			settings.SeasonPosterRemove = removeSeasonNumber(settings.SeasonPosterRemove, number)
+		})
 		u.preview(false)
 	})
 }
 
 func (u *nativeUI) clearSeasonPoster(number int) {
-	delete(u.settings.SeasonPosters, number)
-	if !u.settings.RemovesSeasonPoster(number) {
-		u.settings.SeasonPosterRemove = append(u.settings.SeasonPosterRemove, number)
-	}
+	u.updateSettings(func(settings *core.Settings) {
+		delete(settings.SeasonPosters, number)
+		if !settings.RemovesSeasonPoster(number) {
+			settings.SeasonPosterRemove = append(settings.SeasonPosterRemove, number)
+		}
+	})
 	u.preview(false)
 }
 

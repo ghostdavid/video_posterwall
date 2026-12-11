@@ -18,11 +18,12 @@ const (
 )
 
 func nameVariants(episode *Episode, baseName, showName string) map[string]struct{} {
-	result := map[string]struct{}{
-		baseName: {}, AddShowPrefix(baseName, showName): {}, AddEpisodePrefix(baseName, showName, episode.Code()): {},
-	}
-	if standard, err := AddStandardPrefix(baseName, showName, episode.Code()); err == nil {
-		result[standard] = struct{}{}
+	result := map[string]struct{}{baseName: {}, AddShowPrefix(baseName, showName): {}}
+	if episode.Season > 0 {
+		result[AddEpisodePrefix(baseName, showName, episode.Code())] = struct{}{}
+		if standard, err := AddStandardPrefix(baseName, showName, episode.Code()); err == nil {
+			result[standard] = struct{}{}
+		}
 	}
 	if episode.AppliedPrefix != "" {
 		result[episode.AppliedPrefix+baseName] = struct{}{}
@@ -81,9 +82,11 @@ func rebaseForRootRename(album *Album, actions []*Action, targetRoot string) err
 		if err != nil {
 			return err
 		}
-		episode.NFOPath, err = rebasePath(episode.NFOPath, sourceRoot, targetRoot)
-		if err != nil {
-			return err
+		if episode.NFOPath != "" {
+			episode.NFOPath, err = rebasePath(episode.NFOPath, sourceRoot, targetRoot)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	writable := map[string]struct{}{}
@@ -297,6 +300,10 @@ func sortActions(actions []*Action) {
 }
 
 func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
+	if len(album.PlacementErrors) > 0 {
+		album.Plan = nil
+		return nil, fmt.Errorf("发现 %d 个位置异常的新增媒体，已阻止写盘；请将新增视频及同名封面移到专辑根目录后重新载入", len(album.PlacementErrors))
+	}
 	if len(album.ScanErrors) > 0 {
 		album.Plan = nil
 		return nil, fmt.Errorf("扫描不完整，已阻止写盘；请先处理运行日志中的访问错误")
@@ -323,7 +330,12 @@ func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
 	album.SeasonCount = max(1, settings.SeasonCount)
 	counters := map[int]int{}
 	for _, episode := range album.Episodes {
-		episode.Season = min(max(1, episode.Season), album.SeasonCount)
+		if episode.Season <= 0 {
+			episode.Season = 0
+			episode.EpisodeNo = 0
+			continue
+		}
+		episode.Season = min(episode.Season, album.SeasonCount)
 		counters[episode.Season]++
 		episode.EpisodeNo = counters[episode.Season]
 	}
@@ -333,6 +345,13 @@ func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
 	for _, episode := range album.Episodes {
 		episode.SeasonDir = seasonDirs[episode.Season]
 		episode.Title = strings.TrimSuffix(BaseVideoName(episode), filepath.Ext(BaseVideoName(episode)))
+		if episode.Season == 0 {
+			episode.SeasonDir = album.Root
+			episode.NFOPath = ""
+			episode.Status = "未分配季"
+			existingByEpisode[episode] = episode.ExistingNFOText
+			continue
+		}
 		nfoName, err := AddStandardPrefix(BaseNFOName(episode), album.ShowName, episode.Code())
 		if err != nil {
 			return nil, err
@@ -404,7 +423,12 @@ func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
 		episodeID := ""
 		if existingID != "" {
 			episode.PersistentID = existingID
-		} else {
+		}
+		if episode.Season == 0 {
+			episode.PlannedNFO = ""
+			continue
+		}
+		if existingID == "" {
 			episodeID = LocalEpisodeID(seriesID, BaseVideoName(episode), usedIDs)
 			usedIDs[episodeID] = struct{}{}
 			episode.PersistentID = episodeID
@@ -456,25 +480,43 @@ func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
 	videoMoves := make([]*Action, len(album.Episodes))
 	coverMoves := make([]*Action, len(album.Episodes))
 	for index, episode := range album.Episodes {
+		if episode.Season == 0 {
+			continue
+		}
 		group := fmt.Sprintf("episode:%d", index)
 		nfoActions[index] = builder.add(phaseNFO, "write", episode.NFOPath, "", []byte(episode.PlannedNFO), fmt.Sprintf("%s 单集 NFO：%s（季 %d / 第 %d 集）", episode.Code(), episode.Title, episode.Season, episode.EpisodeNo), group)
 	}
 	for index, episode := range album.Episodes {
 		group := fmt.Sprintf("episode:%d", index)
-		videoName, _ := AddStandardPrefix(BaseVideoName(episode), album.ShowName, episode.Code())
-		videoMoves[index] = builder.add(phaseMove, "move", filepath.Join(episode.SeasonDir, videoName), episode.Video.Path, nil, fmt.Sprintf("第 %d 季：移动/重命名视频 %s", episode.Season, episode.Video.Name()), group)
+		videoName := BaseVideoName(episode)
+		videoDescription := "取消分季：将视频移回专辑根目录并恢复原名 " + episode.Video.Name()
+		if episode.Season > 0 {
+			videoName, _ = AddStandardPrefix(videoName, album.ShowName, episode.Code())
+			videoDescription = fmt.Sprintf("第 %d 季：移动/重命名视频 %s", episode.Season, episode.Video.Name())
+		}
+		videoMoves[index] = builder.add(phaseMove, "move", filepath.Join(episode.SeasonDir, videoName), episode.Video.Path, nil, videoDescription, group)
 		if episode.Cover != nil {
-			coverName, _ := AddStandardPrefix(BaseCoverName(episode), album.ShowName, episode.Code())
-			coverMoves[index] = builder.add(phaseMove, "move", filepath.Join(episode.SeasonDir, coverName), episode.Cover.Path, nil, fmt.Sprintf("第 %d 季：移动/重命名封面 %s", episode.Season, episode.Cover.Name()), group)
+			coverName := BaseCoverName(episode)
+			coverDescription := "取消分季：将同名封面移回专辑根目录并恢复原名 " + episode.Cover.Name()
+			if episode.Season > 0 {
+				coverName, _ = AddStandardPrefix(coverName, album.ShowName, episode.Code())
+				coverDescription = fmt.Sprintf("第 %d 季：移动/重命名封面 %s", episode.Season, episode.Cover.Name())
+			}
+			coverMoves[index] = builder.add(phaseMove, "move", filepath.Join(episode.SeasonDir, coverName), episode.Cover.Path, nil, coverDescription, group)
 		}
 	}
 	for index, episode := range album.Episodes {
 		old := episode.ExistingNFOPath
-		hasOld := old != "" && isFile(old) && pathKey(old) != pathKey(episode.NFOPath)
+		hasOld := false
 		reason := ""
-		if old == "" || pathKey(old) != pathKey(episode.NFOPath) {
-			if isFile(episode.NFOPath) {
-				reason = "目标 NFO 已存在且不属于当前条目，为保护文件不覆盖"
+		if episode.Season == 0 {
+			hasOld = old != "" && isFile(old) && pathKey(filepath.Dir(old)) != pathKey(album.Root)
+		} else {
+			hasOld = old != "" && isFile(old) && pathKey(old) != pathKey(episode.NFOPath)
+			if old == "" || pathKey(old) != pathKey(episode.NFOPath) {
+				if isFile(episode.NFOPath) {
+					reason = "目标 NFO 已存在且不属于当前条目，为保护文件不覆盖"
+				}
 			}
 		}
 		group := []*Action{nfoActions[index], videoMoves[index], coverMoves[index]}
@@ -496,7 +538,11 @@ func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
 			if cleanup != nil && !cleanup.Enabled {
 				disableGroup(group, cleanup.SkipReason)
 				episode.Status = "条目已整组跳过：" + cleanup.SkipReason
+				continue
 			}
+		}
+		if episode.Season == 0 {
+			episode.Status = "未分配季：视频和同名封面保留在专辑根目录，不生成单集 NFO"
 		}
 	}
 	desiredRoot := filepath.Join(filepath.Dir(album.Root), album.ShowName)

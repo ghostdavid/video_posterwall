@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,59 +25,86 @@ func (u *nativeUI) confirmDialog(title, text string, done func(bool)) {
 
 func (u *nativeUI) queueDialog(request dialogRequest) {
 	u.dialogQueue = append(u.dialogQueue, request)
-}
-
-func (u *nativeUI) dialogView(c *ui.Context) {
-	if u.dialog == nil && len(u.dialogQueue) > 0 {
-		request := u.dialogQueue[0]
-		u.dialogQueue = u.dialogQueue[1:]
-		u.dialog = &request
-		u.dialogOpen = true
-	}
-	if u.dialog == nil {
+	if u.dialog != nil {
 		return
 	}
+	u.showNextDialog()
+}
+
+func (u *nativeUI) showNextDialog() {
+	if len(u.dialogQueue) == 0 {
+		return
+	}
+	request := u.dialogQueue[0]
+	u.dialogQueue = u.dialogQueue[1:]
+	u.dialog = &request
+	u.dialogResult = 0
+	u.dialogRevision.Update(func(value int) int { return value + 1 })
+	u.dialogOpen.Set(true)
+}
+
+func (u *nativeUI) finishDialog() {
 	request := u.dialog
-	result := 0
-	modal := ui.Modal(c, &u.dialogOpen, func() {
-		ui.Text(c, request.title).FontSize(17).Bold().TextColor(ui.Hex("#173f70"))
-		ui.Scroll(c).MaxHeight(420).KeepScrollbars(true).Children(func() {
-			ui.Text(c, request.text).Selectable()
-		})
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if request.confirm {
-				if ui.Button(c, "取消").AutoFocus().Clicked() {
-					result = 1
-				}
-				if ui.PrimaryButton(c, "确定").Clicked() {
-					result = 2
-				}
-			} else if ui.PrimaryButton(c, "关闭").AutoFocus().Clicked() {
-				result = 2
-			}
-		})
-		if author := strings.TrimSpace(localAuthor); author != "" {
-			ui.Text(c, author).FontSize(11).TextColor(c.Theme().TextMuted).AlignSelf(ui.End).SingleLine()
-		}
-	}).Width(620).MaxWidthPercent(90)
-	if modal.Dismissed() {
+	if request == nil {
+		return
+	}
+	result := u.dialogResult
+	if result == 0 {
 		if request.confirm {
 			result = 1
 		} else {
 			result = 2
 		}
 	}
-	if result == 0 {
-		return
-	}
 	u.dialog = nil
-	u.dialogOpen = false
+	u.dialogResult = 0
+	u.dialogRevision.Update(func(value int) int { return value + 1 })
 	if request.done != nil {
 		request.done(!request.confirm || result == 2)
 	}
-	if len(u.dialogQueue) > 0 {
-		c.Invalidate()
-	}
+	u.showNextDialog()
+}
+
+func (u *nativeUI) dialogView() {
+	ui.Watch(u.dialogOpen.Get, func(open, previous bool) {
+		if previous && !open {
+			u.finishDialog()
+		}
+	})
+	ui.Dynamic(func() {
+		u.dialogRevision.Get()
+		if u.dialog == nil {
+			return
+		}
+		request := u.dialog
+		ui.Dialog(u.dialogOpen, func(panel ui.Element) {
+			panel.Style(s.Width(620), s.MaxWidth(s.Percent(90)))
+			ui.Text(request.title).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(s.Hex("#173f70")))
+			ui.ScrollView().Style(s.MaxHeight(420)).KeepScrollbars(true).Children(func() {
+				ui.Text(request.text).Selectable()
+			})
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				if request.confirm {
+					ui.Button("取消").AutoFocus().OnClick(func() {
+						u.dialogResult = 1
+						u.dialogOpen.Set(false)
+					})
+					ui.PrimaryButton("确定").OnClick(func() {
+						u.dialogResult = 2
+						u.dialogOpen.Set(false)
+					})
+				} else {
+					ui.PrimaryButton("关闭").AutoFocus().OnClick(func() {
+						u.dialogResult = 2
+						u.dialogOpen.Set(false)
+					})
+				}
+			})
+			if author := strings.TrimSpace(localAuthor); author != "" {
+				ui.Text(author).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.AlignSelf(s.End), s.SingleLine(true))
+			}
+		})
+	})
 }
 
 func (u *nativeUI) closeRequested(event *mygo.CloseEvent) {
@@ -97,26 +125,25 @@ func (u *nativeUI) closeRequested(event *mygo.CloseEvent) {
 		u.app.Cancel()
 		u.window.Close()
 	})
-	u.window.Invalidate()
 }
 
 func (u *nativeUI) chooseDirectory() {
 	if u.busy() {
 		return
 	}
-	u.pickerBusy = true
+	u.pickerBusy.Set(true)
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent: u.window, Title: "选择视频专辑文件夹", DefaultPath: strings.TrimSpace(u.root), Directory: true,
+			Parent: u.window, Title: "选择视频专辑文件夹", DefaultPath: strings.TrimSpace(u.root.Peek()), Directory: true,
 		})
 		u.window.Update(func() {
-			u.pickerBusy = false
+			u.pickerBusy.Set(false)
 			if err != nil {
 				u.showDialog("选择文件夹失败", err.Error())
 				return
 			}
 			if len(paths) > 0 && paths[0] != "" {
-				u.root = paths[0]
+				u.root.Set(paths[0])
 				u.loadAlbum(true, paths[0])
 			}
 		})
@@ -127,16 +154,16 @@ func (u *nativeUI) chooseImage(done func(string)) {
 	if u.busy() {
 		return
 	}
-	u.pickerBusy = true
+	u.pickerBusy.Set(true)
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent: u.window, Title: "选择封面图片", DefaultPath: strings.TrimSpace(u.root),
+			Parent: u.window, Title: "选择封面图片", DefaultPath: strings.TrimSpace(u.root.Peek()),
 			Filters: []mygo.FileFilter{{Name: "图片文件", Extensions: []string{
 				"jpg", "jpeg", "jpe", "jfif", "png", "webp", "bmp", "gif", "tif", "tiff", "tbn", "avif", "heic", "heif", "ico",
 			}}},
 		})
 		u.window.Update(func() {
-			u.pickerBusy = false
+			u.pickerBusy.Set(false)
 			if err != nil {
 				u.showDialog("选择图片失败", err.Error())
 				return

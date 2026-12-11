@@ -197,6 +197,29 @@ func validateRecoverySnapshot(snapshot *recoverySnapshot) error {
 	return nil
 }
 
+func recoveryMediaPaths(snapshot *recoverySnapshot) map[string]struct{} {
+	paths := map[string]struct{}{}
+	if snapshot == nil || len(snapshot.Batches) == 0 {
+		return paths
+	}
+	add := func(value string) {
+		if value != "" {
+			paths[strings.ToLower(path.Clean(value))] = struct{}{}
+		}
+	}
+	batch := snapshot.Batches[len(snapshot.Batches)-1]
+	for _, file := range batch.Files {
+		add(file.Path)
+	}
+	for _, change := range batch.Changes {
+		if change.Kind == "move" {
+			add(change.Source)
+			add(change.Destination)
+		}
+	}
+	return paths
+}
+
 func loadRecoverySnapshot(root string) (*recoverySnapshot, error) {
 	path := filepath.Join(root, RecoveryFileName)
 	info, err := os.Stat(path)

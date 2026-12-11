@@ -213,9 +213,9 @@ func restoreLayout(album *core.Album, layout []layoutItem, seasonCount int) {
 			episodeOrder = index
 		}
 		if season, found := seasons[identity]; found {
-			episode.Season = min(max(1, season), seasonCount)
+			episode.Season = min(max(0, season), seasonCount)
 		} else if season, found := seasons[fallback]; found {
-			episode.Season = min(max(1, season), seasonCount)
+			episode.Season = min(max(0, season), seasonCount)
 		}
 		orders[episode] = episodeOrder
 	}
@@ -314,7 +314,8 @@ func (a *App) Load(root string, settings core.Settings, reset bool) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		restoreLayout(album, layout, settings.SeasonCount)
+		restoreLayout(album, layout, album.SeasonCount)
+		settings.SeasonCount = album.SeasonCount
 		fixPosterSources(old, album, &settings)
 		a.log(fmt.Sprintf("识别到 %d 个条目、%d 张配对封面、%d 张孤立图片；剧集名：%s；设定 %d 季；关联 ID：%s", len(album.Episodes), album.CoverCount(), len(album.OrphanImages), album.ShowName, album.SeasonCount, firstValue(album.SeriesID, "首次生成时确定")))
 		for _, warning := range album.Warnings {
@@ -454,7 +455,7 @@ func (a *App) ChangeSeason(identity string, season int) error {
 	if a.job.Busy || a.album == nil {
 		return fmt.Errorf("当前无法调整季")
 	}
-	season = min(max(1, season), a.settings.SeasonCount)
+	season = min(max(0, season), a.settings.SeasonCount)
 	index := -1
 	for position, episode := range a.album.Episodes {
 		if episode.Key == identity || episode.Identity() == identity {

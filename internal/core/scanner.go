@@ -186,6 +186,15 @@ func ScanAlbum(root string, settings Settings) (*Album, error) {
 		return nil, err
 	}
 	folderShowName, source := ParseShowName(filepath.Base(root))
+	var managedPaths map[string]struct{}
+	generated := fileExists(filepath.Join(root, RecoveryFileName))
+	if generated {
+		snapshot, recoveryErr := loadRecoverySnapshot(root)
+		if recoveryErr != nil {
+			return nil, fmt.Errorf("读取恢复配置失败：%w", recoveryErr)
+		}
+		managedPaths = recoveryMediaPaths(snapshot)
+	}
 	savedFields, err := readNFOFields(filepath.Join(root, TVShowName))
 	if err != nil {
 		return nil, fmt.Errorf("读取根 NFO 失败：%w", err)
@@ -200,6 +209,19 @@ func ScanAlbum(root string, settings Settings) (*Album, error) {
 		source = "取自已有 tvshow.nfo"
 	}
 	seasonCount := max(1, settings.SeasonCount)
+	if generated {
+		entries, readErr := os.ReadDir(root)
+		if readErr != nil {
+			return nil, fmt.Errorf("读取已生成专辑的季目录失败：%w", readErr)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				if season, found := SeasonFromDir(entry.Name()); found {
+					seasonCount = min(99, max(seasonCount, season))
+				}
+			}
+		}
+	}
 	album := &Album{
 		Root: root, ShowName: showName, NameSource: source, SeasonCount: seasonCount,
 		SeriesID:     firstNonempty(savedFields["id"], savedFields["tvdbid"], savedFields["tmdbid"]),
@@ -209,6 +231,18 @@ func ScanAlbum(root string, settings Settings) (*Album, error) {
 	videos := map[mediaGroup][]*FileInfo{}
 	images := map[mediaGroup][]*FileInfo{}
 	seasonOfDir := map[string]int{}
+	rootKey := pathKey(root)
+	unexpectedPlacement := func(path string) bool {
+		if !generated || pathKey(filepath.Dir(path)) == rootKey {
+			return false
+		}
+		relative, relErr := recoveryRelative(root, path)
+		if relErr != nil {
+			return true
+		}
+		_, known := managedPaths[strings.ToLower(filepath.ToSlash(relative))]
+		return !known
+	}
 	for _, path := range files {
 		ext := strings.ToLower(filepath.Ext(path))
 		if !VideoExtensions[ext] && !ImageExtensions[ext] {
@@ -218,6 +252,13 @@ func ScanAlbum(root string, settings Settings) (*Album, error) {
 		if ImageExtensions[ext] && isManagedImage(path, root) {
 			album.IgnoredFiles++
 			continue
+		}
+		if unexpectedPlacement(path) {
+			relative, relErr := filepath.Rel(root, path)
+			if relErr != nil {
+				relative = path
+			}
+			album.PlacementErrors = append(album.PlacementErrors, filepath.ToSlash(relative))
 		}
 		size, mtime, statError := safeStat(path)
 		if statError != "" {
@@ -296,7 +337,12 @@ func ScanAlbum(root string, settings Settings) (*Album, error) {
 			}
 			issues = append(issues, fmt.Sprintf("同名封面有多张，已采用 %s，忽略 %s", cover.Name(), strings.Join(names, "、")))
 		}
-		season := min(seasonOfDir[key.parent], seasonCount)
+		season := seasonOfDir[key.parent]
+		if generated && key.parent == rootKey {
+			season = 0
+		} else {
+			season = min(season, seasonCount)
+		}
 		existingPath := strings.TrimSuffix(video.Path, filepath.Ext(video.Path)) + ".nfo"
 		var existingText string
 		existingLoaded := false
@@ -343,6 +389,14 @@ func ScanAlbum(root string, settings Settings) (*Album, error) {
 			SourceKey: sourceKey, RecoveryRequired: recovery, ReviewRequired: review,
 			NFOFields: fields, Issues: issues, Status: "待处理",
 		}
+		if season == 0 {
+			episode.EpisodeNo = 0
+			episode.Status = "未分配季"
+		}
+		if unexpectedPlacement(video.Path) {
+			episode.ReviewRequired = true
+			episode.Issues = append(episode.Issues, "异常位置：新增视频及同名封面必须放入专辑根目录，不能自行放入季目录")
+		}
 		if !existingLoaded {
 			episode.ExistingNFOPath = ""
 		}
@@ -367,6 +421,19 @@ func ScanAlbum(root string, settings Settings) (*Album, error) {
 	}
 	if len(album.OrphanImages) > 0 {
 		album.Warnings = append(album.Warnings, fmt.Sprintf("有 %d 张图片没有同名视频，已跳过", len(album.OrphanImages)))
+	}
+	if len(album.PlacementErrors) > 0 {
+		sort.Strings(album.PlacementErrors)
+		album.Warnings = append(album.Warnings, fmt.Sprintf("异常：发现 %d 个未经本软件整理而放入季目录或其它子目录的新增媒体；新增视频及同名封面必须放在专辑根目录，已阻止生成", len(album.PlacementErrors)))
+	}
+	if generated {
+		unassigned := 0
+		for _, episode := range album.Episodes {
+			if episode.Season == 0 {
+				unassigned++
+			}
+		}
+		album.Warnings = append(album.Warnings, fmt.Sprintf("已读取既有生成记录；根目录中有 %d 个未分配季的视频，可在列表中分配或保持未分配", unassigned))
 	}
 	if strings.Contains(source, "没有【】") {
 		album.Warnings = append(album.Warnings, fmt.Sprintf("剧集名取自整个文件夹名：%s（建议用【剧集名】命名）", showName))

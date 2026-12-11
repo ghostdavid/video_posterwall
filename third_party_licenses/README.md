@@ -5,7 +5,7 @@
 | 模块或组件 | 版本 | 文件前缀 |
 | --- | --- | --- |
 | Go 标准库 | 构建工具链版本 | `Go` |
-| `github.com/egoist/mygo` | `v0.11.1` | `mygo` |
+| `github.com/egoist/mygo` | `v1.0.0-beta.11` | `mygo` |
 | `github.com/josephspurrier/goversioninfo` | `v1.7.0` | `goversioninfo` |
 | `github.com/ProtonMail/go-crypto` | `v1.4.1` | `go-crypto` |
 | `github.com/akavel/rsrc` | `v0.10.2` | `rsrc` |
