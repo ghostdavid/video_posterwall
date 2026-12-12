@@ -212,23 +212,26 @@ func (u *nativeUI) view() {
 	}
 	c := ui.Current()
 	setNativeTheme()
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(nativeMainPadding), s.Gap(7), s.Background(s.Palette.Background)).Children(func() {
-		u.settingsView()
-		u.actionsView()
-		first := func() { u.episodePanel() }
-		second := func() { u.detailsPanel() }
-		ui.Dynamic(func() {
-			if c.Size().Get().Width < nativeVerticalLayoutMax {
-				ui.SplitVerticalPercent(u.splitVertical, first, second).
-					Limits(ui.SplitLimits{FirstMin: 200, SecondMin: 180}).Reset(54).Gap(nativeSplitGap).Style(s.Grow(1), s.MinHeight(0))
-			} else {
-				ui.SplitPercent(u.splitHorizontal, first, second).
-					Limits(ui.SplitLimits{FirstMin: nativeSplitFirstMin, SecondMin: nativeSplitSecondMin}).Reset(nativeSplitDefault).Gap(nativeSplitGap).Style(s.Grow(1), s.MinHeight(0))
-			}
-		})
-		u.footerView()
-		ui.Show(func() bool { return strings.TrimSpace(u.snapshot.Get().Author) != "" }, func() {
-			ui.Text(func() string { return strings.TrimSpace(u.snapshot.Get().Author) }).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.AlignSelf(s.End), s.SingleLine(true))
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+		u.titleBarView()
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(nativeMainPadding), s.Gap(7)).Children(func() {
+			u.settingsView()
+			u.actionsView()
+			first := func() { u.episodePanel() }
+			second := func() { u.detailsPanel() }
+			ui.Dynamic(func() {
+				if c.Size().Get().Width < nativeVerticalLayoutMax {
+					ui.SplitVerticalPercent(u.splitVertical, first, second).
+						Limits(ui.SplitLimits{FirstMin: 200, SecondMin: 180}).Reset(54).Gap(nativeSplitGap).Style(s.Grow(1), s.MinHeight(0))
+				} else {
+					ui.SplitPercent(u.splitHorizontal, first, second).
+						Limits(ui.SplitLimits{FirstMin: nativeSplitFirstMin, SecondMin: nativeSplitSecondMin}).Reset(nativeSplitDefault).Gap(nativeSplitGap).Style(s.Grow(1), s.MinHeight(0))
+				}
+			})
+			u.footerView()
+			ui.Show(func() bool { return strings.TrimSpace(u.snapshot.Get().Author) != "" }, func() {
+				ui.Text(func() string { return strings.TrimSpace(u.snapshot.Get().Author) }).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.AlignSelf(s.End), s.SingleLine(true))
+			})
 		})
 	})
 	u.dialogView()
@@ -304,7 +307,7 @@ func (u *nativeUI) actionsView() {
 			ui.Text("季数").Style(s.Padding(0, 4))
 			ui.NumberInput(u.seasonCount, 1, 99, 1).Label("季数").OnChange(func() {
 				u.preview(false)
-			}).Style(s.Width(82)).Disabled(u.busyBinding)
+			}).Disabled(u.busyBinding)
 			ui.Spacer().Style(s.MinWidth(12))
 			ui.Button("显示专辑封面").Disabled(u.albumUnavailable).OnClick(func() {
 				u.showAlbumDetail.Set(true)

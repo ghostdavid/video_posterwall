@@ -163,7 +163,7 @@ func (u *nativeUI) episodePanel() {
 				threads := core.NormalizeThreads(int(u.threadCount.Peek()))
 				u.updateSettings(func(settings *core.Settings) { settings.Threads = threads })
 				u.localStatus.Set(fmt.Sprintf("线程数已设为 %d，将在后续任务中生效", threads))
-			}).Style(s.Width(76)).Disabled(u.busyBinding)
+			}).Disabled(u.busyBinding)
 			ui.Button("恢复自动设置").Disabled(func() bool { return u.busyBinding() || u.threadAuto.Get() }).OnClick(func() {
 				u.threadAuto.Set(true)
 				u.threadCount.Set(float64(core.DefaultThreads()))

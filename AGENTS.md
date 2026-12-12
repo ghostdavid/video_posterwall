@@ -27,7 +27,7 @@
 ## 设计与决策
 
 - `app.go` 管理当前专辑、设置、串行后台任务、进度和日志，通过缓冲通知通道让 `main.go` 使用 `Window.Update` 在 UI 线程更新原生信号；执行写盘时快照不包含正在变化的专辑。
-- `main.go` 负责 MyGo 窗口和生命周期，嵌入 `build/appicon.png` 并通过 `Window.SetIcon` 设置标题栏与任务栏图标；`native_*.go` 分别实现信号驱动布局、数据驱动表格/详情、操作、模态确认、系统文件选择器和异步封面预览。
+- `main.go` 负责 MyGo 窗口和生命周期，使用 `TitleBarHidden` 与 44 DIP 应用内标题栏，并嵌入同设计的 `build/appicon.png`、`build/appicon.svg`；`native_titlebar.go` 显示 24 DIP 矢量图标和软件名，通过 `DragWindow` 支持拖动与双击最大化，保留 Windows 窗口按钮及调整大小能力。`Window.SetIcon` 使用 1024px PNG 设置任务栏图标，EXE 使用同设计的多尺寸 `build/windows/icon.ico`；修改图标时须同步更新 SVG、PNG 与 ICO。`native_*.go` 分别实现信号驱动布局、数据驱动表格/详情、操作、模态确认、系统文件选择器和异步封面预览。
 - `internal/core/scanner.go` 负责只读配对、原名恢复、已生成专辑的未分配条目与异常位置检测；`nfo.go/xmltree.go` 合并 NFO、保留未知字段和稳定 ID；`planner.go` 计算目标、白名单与冲突；`engine.go` 分阶段执行；`recovery.go` 保存生成前批次并执行持久化恢复。
 - 条目界面操作使用当前扫描的唯一 `Key`，重扫布局保留使用稳定单集 ID 或原名与来源目录，不能依赖易变化列表索引延迟执行。
 - 季数是独立状态；改季和季数变化立即同步，季 `0` 表示未分配，刷新列表不扫描，重新载入才重扫并恢复布局与封面来源。
@@ -57,7 +57,8 @@
 ├── go.mod / go.sum            Go 工具、依赖声明与校验和
 ├── third_party_licenses/      Go 标准库及依赖的许可与专利声明
 ├── build/
-│   ├── appicon.png            应用 PNG 图标
+│   ├── appicon.svg            应用矢量图标源
+│   ├── appicon.png            同源 1024px PNG 图标
 │   ├── README.md              公开构建说明
 │   └── windows/               图标、版本资源与 manifest
 ├── assets/mainwindow.png      公开脱敏主界面截图

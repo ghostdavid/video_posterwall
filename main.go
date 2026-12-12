@@ -12,6 +12,9 @@ import (
 //go:embed build/appicon.png
 var appIcon []byte
 
+//go:embed build/appicon.svg
+var appIconSVG []byte
+
 func main() {
 	app := NewApp()
 	app.startup()
@@ -23,6 +26,8 @@ func main() {
 			Height:          900,
 			MinWidth:        960,
 			MinHeight:       640,
+			TitleBarStyle:   mygo.TitleBarHidden,
+			TitleBarHeight:  nativeTitleBarHeight,
 			BackgroundColor: "#f3f6fa",
 			Content:         ui.View(view.view),
 		})

@@ -1,7 +1,8 @@
 # 构建目录
 
-- `appicon.png` 是应用图标的 PNG 源文件，由 `mygo.json` 的 `icon` 引用。
-- `windows/icon.ico` 是发布构建的图标资源。
+- `appicon.svg` 是蓝色播放图标的矢量源，用于应用内标题栏。
+- `appicon.png` 是同设计的 1024px PNG，由 `mygo.json` 的 `icon` 引用，并通过 `Window.SetIcon` 设置任务栏图标。
+- `windows/icon.ico` 是同设计的 16、20、24、32、48、64、128、256px 多尺寸图标，用于 EXE 资源；修改图标时须同步更新 SVG、PNG 与 ICO。
 - `windows/info.json` 保存四位文件/产品版本及中性 `0000` 字符串键。
 - `windows/app.exe.manifest` 声明 DPI、Windows 兼容性和 UTF-8 活动代码页。
 
