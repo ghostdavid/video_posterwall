@@ -9,8 +9,24 @@ import (
 )
 
 func (u *nativeUI) generate() {
-	if u.busy() || u.app.Snapshot().Album == nil || !u.preview(true) {
+	u.generateWithPosterCheck(true)
+}
+
+func (u *nativeUI) generateWithPosterCheck(checkPoster bool) {
+	album := u.app.Snapshot().Album
+	if u.busy() || album == nil || !u.preview(true) {
 		return
+	}
+	if checkPoster {
+		info, source, _ := u.albumPoster(album)
+		if source == "" || !fileExists(source) {
+			u.confirmDialog("未设置专辑封面", "当前没有可用的专辑封面图（"+info+"）。生成后专辑将没有 poster.jpg。\n\n选择“否”可返回设置封面；选择“是”将继续生成且不设置专辑封面。是否继续？", func(yes bool) {
+				if yes {
+					u.generateWithPosterCheck(false)
+				}
+			})
+			return
+		}
 	}
 	if err := u.app.Generate(u.readSettings(true)); err != nil {
 		u.showDialog("无法生成", err.Error())
@@ -29,6 +45,15 @@ func (u *nativeUI) restoreOriginal() {
 			u.showDialog("无法恢复原始目录结构", err.Error())
 		}
 	})
+}
+
+func (u *nativeUI) cleanupStaleRecords() {
+	if u.busy() || u.app.Snapshot().Album == nil {
+		return
+	}
+	if err := u.app.PrepareCleanup(); err != nil {
+		u.showDialog("无法检查无效记录", err.Error())
+	}
 }
 
 func (u *nativeUI) deleteSelectedNFOs() {
@@ -51,7 +76,7 @@ func (u *nativeUI) deleteSelectedNFOs() {
 		}
 	}
 	if len(paths) == 0 {
-		u.showDialog("提示", "请先勾选带 NFO 的子视频，或确认所选条目当前存在可删除的 NFO 文件。")
+		u.showDialog("提示", "请先选中带 NFO 的子视频，或确认所选条目当前存在可删除的 NFO 文件。")
 		return
 	}
 	names := make([]string, 0, min(8, len(paths)))
@@ -85,10 +110,30 @@ func (u *nativeUI) moveSelected(delta int) {
 }
 
 func (u *nativeUI) changeSeason(key string, season int) {
-	if err := u.app.ChangeSeason(key, season); err != nil {
+	identities := []string{key}
+	album := u.app.Snapshot().Album
+	if album != nil && u.checked.Peek()[key] {
+		identities = identities[:0]
+		for _, episode := range album.Episodes {
+			if u.checked.Peek()[episode.Key] {
+				identities = append(identities, episode.Key)
+			}
+		}
+	}
+	matched, err := u.app.ChangeSeasons(identities, season)
+	if err != nil {
 		u.localStatus.Set(err.Error())
+	} else if len(identities) > 1 {
+		u.localStatus.Set(fmt.Sprintf("已将 %d 个选中条目同步设置为%s", matched, seasonDescription(season)))
 	}
 	u.refresh()
+}
+
+func seasonDescription(season int) string {
+	if season == 0 {
+		return "未分配季"
+	}
+	return fmt.Sprintf("第 %d 季", season)
 }
 
 func (u *nativeUI) useSelectedPoster() {

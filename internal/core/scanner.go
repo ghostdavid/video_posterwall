@@ -123,9 +123,12 @@ func uniqueStrings(values ...string) []string {
 }
 
 func validOriginalName(original, videoName string) bool {
-	return original != "" && original != "." && original != ".." &&
-		filepath.Base(original) == original && !strings.ContainsAny(original, `/\`) &&
-		strings.EqualFold(filepath.Ext(original), filepath.Ext(videoName))
+	if original == "" || strings.TrimSpace(original) != original || filepath.Base(original) != original ||
+		!strings.EqualFold(filepath.Ext(original), filepath.Ext(videoName)) {
+		return false
+	}
+	_, err := ValidateShowName(original)
+	return err == nil
 }
 
 func restoreOriginalName(videoName string, fields map[string]string, showNames []string) (string, string) {
@@ -142,6 +145,15 @@ func restoreOriginalName(videoName string, fields map[string]string, showNames [
 	}
 	if valid && strings.EqualFold(videoName, original) {
 		return videoName, ""
+	}
+	if valid && fields["storage_filename"] != "" && strings.EqualFold(videoName, fields["storage_filename"]) {
+		prefix := nfoEpisodeCode(fields) + "."
+		videoPrefixed := len(videoName) > len(prefix) && strings.EqualFold(videoName[:len(prefix)], prefix)
+		originalPrefixed := len(original) > len(prefix) && strings.EqualFold(original[:len(prefix)], prefix)
+		if videoPrefixed && !originalPrefixed {
+			return original, prefix
+		}
+		return original, ""
 	}
 	if valid {
 		for _, showName := range showNames {
@@ -359,16 +371,27 @@ func ScanAlbum(root string, settings Settings) (*Album, error) {
 			}
 		}
 		showNames := uniqueStrings(append([]string{strings.TrimSpace(fields["showtitle"])}, uniqueStrings(savedShowName, showName)...)...)
+		originalField := fields["original_filename"]
+		originalValid := validOriginalName(originalField, video.Name())
 		original, appliedPrefix := restoreOriginalName(video.Name(), fields, showNames)
+		original, removedCharacters := SanitizeVideoFileName(original)
+		if len(removedCharacters) > 0 {
+			cleanup := fmt.Sprintf("文件名清理：%s -> %s；处理：%s", video.Name(), original, strings.Join(removedCharacters, "、"))
+			issues = append(issues, cleanup)
+			album.Warnings = append(album.Warnings, cleanup)
+		}
 		managedVideo := false
 		managedOriginal := false
 		for _, candidate := range showNames {
 			managedVideo = managedVideo || HasStandardNamePrefix(video.Name(), candidate)
-			managedOriginal = managedOriginal || fields["original_filename"] != "" && HasStandardNamePrefix(fields["original_filename"], candidate)
+			managedOriginal = managedOriginal || originalValid && HasStandardNamePrefix(originalField, candidate)
 		}
 		recovery := (managedVideo || managedOriginal) && appliedPrefix == ""
 		if recovery {
 			issues = append(issues, "管理命名缺少可验证的 original_filename，已阻止生成以避免叠加前缀")
+		}
+		if originalField != "" && !originalValid {
+			issues = append(issues, "已有 NFO 的 original_filename 含 Windows 非法字符、路径分隔符或扩展名不匹配，已按实际磁盘文件名恢复")
 		}
 		sourceKey := pathKey(filepath.Dir(video.Path))
 		if relative, relErr := filepath.Rel(root, filepath.Dir(video.Path)); relErr == nil {

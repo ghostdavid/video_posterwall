@@ -107,7 +107,7 @@ func (g *WriteGuard) prepareWrite(path, label string) (string, error) {
 }
 
 func atomicWrite(target string, data []byte) (err error) {
-	temporary, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*.tmp")
+	temporary, err := os.CreateTemp(filepath.Dir(target), ".video_posterwall-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -149,10 +149,17 @@ func (g *WriteGuard) Unlink(path string) error {
 	if err := checkAllowed(target, g.writable, "删除文件"); err != nil {
 		return err
 	}
-	if isFile(target) {
-		return os.Remove(target)
+	info, err := os.Lstat(target)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
 	}
-	return nil
+	if !info.Mode().IsRegular() {
+		return guardError("删除目标不是普通文件：%s", target)
+	}
+	return deleteFile(target)
 }
 
 func (g *WriteGuard) RenameRoot(source, destination string) error {

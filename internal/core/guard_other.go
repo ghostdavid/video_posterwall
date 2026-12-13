@@ -24,4 +24,6 @@ func renameNoReplace(source, destination string) error {
 
 func replaceAtomic(source, destination string) error { return os.Rename(source, destination) }
 
+func deleteFile(path string) error { return os.Remove(path) }
+
 func accessTime(info os.FileInfo) int64 { return info.ModTime().UnixNano() }

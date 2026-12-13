@@ -11,7 +11,7 @@ import (
 const (
 	AppName          = "视频专辑海报墙生成器"
 	AppNameEn        = "video_posterwall"
-	AppVersion       = "2.3.0"
+	AppVersion       = "2.9.8"
 	PosterName       = "poster.jpg"
 	TVShowName       = "tvshow.nfo"
 	SeasonNFOName    = "season.nfo"
@@ -169,6 +169,8 @@ type Episode struct {
 	Issues            []string          `json:"issues"`
 	PlannedNFO        string            `json:"-"`
 	Status            string            `json:"status"`
+	StorageNote       string            `json:"storage_note"`
+	StorageVideoName  string            `json:"storage_video_name"`
 }
 
 func (e *Episode) Code() string { return fmt.Sprintf("S%02dE%02d", e.Season, e.EpisodeNo) }

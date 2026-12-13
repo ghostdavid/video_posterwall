@@ -38,14 +38,15 @@ type layoutItem struct {
 }
 
 type App struct {
-	mutex    sync.RWMutex
-	album    *core.Album
-	settings core.Settings
-	job      JobState
-	logs     []string
-	cancel   context.CancelFunc
-	engine   core.Engine
-	changes  chan struct{}
+	mutex       sync.RWMutex
+	album       *core.Album
+	settings    core.Settings
+	job         JobState
+	logs        []string
+	cancel      context.CancelFunc
+	engine      core.Engine
+	changes     chan struct{}
+	cleanupPlan *core.RecoveryCleanupPlan
 }
 
 func NewApp() *App {
@@ -212,10 +213,12 @@ func restoreLayout(album *core.Album, layout []layoutItem, seasonCount int) {
 		} else if index, found := order[fallback]; found {
 			episodeOrder = index
 		}
-		if season, found := seasons[identity]; found {
-			episode.Season = min(max(0, season), seasonCount)
-		} else if season, found := seasons[fallback]; found {
-			episode.Season = min(max(0, season), seasonCount)
+		if episode.Season != 0 {
+			if season, found := seasons[identity]; found {
+				episode.Season = min(max(0, season), seasonCount)
+			} else if season, found := seasons[fallback]; found {
+				episode.Season = min(max(0, season), seasonCount)
+			}
 		}
 		orders[episode] = episodeOrder
 	}
@@ -297,6 +300,7 @@ func (a *App) Load(root string, settings core.Settings, reset bool) error {
 	settings.SeasonCount = min(99, max(1, settings.SeasonCount))
 	return a.startJob("扫描", func(ctx context.Context) error {
 		a.mutex.Lock()
+		a.cleanupPlan = nil
 		old := a.album
 		if reset {
 			old = nil
@@ -323,6 +327,8 @@ func (a *App) Load(root string, settings core.Settings, reset bool) error {
 		}
 		if _, err := core.BuildPlan(album, settings); err != nil {
 			a.log("生成设置暂不可用：" + err.Error())
+		} else {
+			a.logNamingReport(album)
 		}
 		a.mutex.Lock()
 		a.album = album
@@ -339,6 +345,40 @@ func firstValue(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func (a *App) logNamingReport(album *core.Album) {
+	standard := 0
+	fallback := 0
+	unassigned := 0
+	for _, episode := range album.Episodes {
+		if episode.Season <= 0 {
+			unassigned++
+			if episode.StorageNote != "" {
+				a.log(fmt.Sprintf("[命名兼容] %s -> %s；原因：%s", episode.Video.Name(), filepath.Join(episode.SeasonDir, firstValue(episode.StorageVideoName, core.BaseVideoName(episode))), episode.StorageNote))
+			}
+			continue
+		}
+		videoName, _, _, note, err := core.EpisodeStorageNames(episode, album.ShowName)
+		if err != nil {
+			a.log("命名检查失败：" + episode.Video.Name() + "：" + err.Error())
+			continue
+		}
+		if note == "" {
+			standard++
+			continue
+		}
+		fallback++
+		a.log(fmt.Sprintf("[命名兼容] %s -> %s；原因：%s", episode.Video.Name(), filepath.Join(episode.SeasonDir, videoName), note))
+	}
+	if unassigned > 0 {
+		a.log(fmt.Sprintf("命名检查：%d 个根目录条目未分配季，按规则使用清理或截断后的文件名且不生成单集 NFO", unassigned))
+	}
+	if fallback == 0 && standard > 0 {
+		a.log(fmt.Sprintf("命名检查通过：%d 个待整理条目均使用“SxxEyy.原始文件名”格式", standard))
+	} else if fallback > 0 {
+		a.log(fmt.Sprintf("命名检查完成：%d 个条目使用标准格式，%d 个条目因上述原因使用长文件名兼容格式", standard, fallback))
+	}
 }
 
 func (a *App) applySettingsLocked(settings core.Settings) {
@@ -395,6 +435,7 @@ func (a *App) Generate(settings core.Settings) error {
 		return err
 	}
 	return a.startJob("生成", func(ctx context.Context) error {
+		a.logNamingReport(album)
 		summary := a.engine.RunGeneration(ctx, album, plan, settings.Threads, a.log, a.progress)
 		a.mutex.Lock()
 		a.job.Summary = &summary
@@ -429,6 +470,67 @@ func (a *App) RestoreOriginal() error {
 	})
 }
 
+func (a *App) PrepareCleanup() error {
+	a.mutex.RLock()
+	album := a.album
+	a.mutex.RUnlock()
+	if album == nil {
+		return fmt.Errorf("请先扫描专辑")
+	}
+	root := album.Root
+	return a.startJob("检查无效记录", func(ctx context.Context) error {
+		plan, err := core.PrepareStaleRecovery(root)
+		if err != nil {
+			return err
+		}
+		items := plan.Items()
+		messages := make([]string, 0, len(items))
+		for _, item := range items {
+			messages = append(messages, fmt.Sprintf("[%s] %s（%s）", item.Kind, item.Path, item.Reason))
+		}
+		report := plan.Report()
+		message := fmt.Sprintf("发现 %d 项待清理内容：孤立 NFO %d 个、恢复文件记录 %d 条、恢复动作记录 %d 条", len(items), report.RemovedNFOs, report.RemovedFiles, report.RemovedChanges)
+		a.mutex.Lock()
+		a.cleanupPlan = plan
+		a.job.Summary = &core.JobSummary{OK: len(items), Root: root, Messages: messages}
+		a.job.Message = message
+		a.mutex.Unlock()
+		for _, message := range messages {
+			a.log("待清理：" + message)
+		}
+		return nil
+	})
+}
+
+func (a *App) ApplyCleanup() error {
+	a.mutex.RLock()
+	album := a.album
+	plan := a.cleanupPlan
+	a.mutex.RUnlock()
+	if album == nil || plan == nil {
+		return fmt.Errorf("请先检查无效记录并查看待清理清单")
+	}
+	root := album.Root
+	if !strings.EqualFold(filepath.Clean(root), filepath.Clean(plan.Root)) {
+		return fmt.Errorf("专辑已切换，请重新检查无效记录")
+	}
+	return a.startJob("清理无效记录", func(ctx context.Context) error {
+		report, err := plan.Apply()
+		if err != nil {
+			return err
+		}
+		removed := report.RemovedFiles + report.RemovedChanges + report.RemovedNFOs
+		message := fmt.Sprintf("已清理 %d 项无效内容（含 %d 个孤立 NFO），保留 %d 条有效或可恢复记录", removed, report.RemovedNFOs, report.Retained)
+		a.mutex.Lock()
+		a.cleanupPlan = nil
+		a.job.Summary = &core.JobSummary{OK: removed, Root: root}
+		a.job.Message = message
+		a.mutex.Unlock()
+		a.log(message)
+		return nil
+	})
+}
+
 func (a *App) DeleteNFOs(paths []string, threads int) error {
 	a.mutex.RLock()
 	album := a.album
@@ -437,7 +539,7 @@ func (a *App) DeleteNFOs(paths []string, threads int) error {
 		return fmt.Errorf("请先扫描专辑")
 	}
 	if len(paths) == 0 {
-		return fmt.Errorf("请先在第一列勾选要处理的子视频")
+		return fmt.Errorf("请先选择要处理的子视频")
 	}
 	return a.startJob("删除 NFO", func(ctx context.Context) error {
 		summary := a.engine.DeleteNFOs(ctx, album, paths, threads, a.log, a.progress)
@@ -450,48 +552,59 @@ func (a *App) DeleteNFOs(paths []string, threads int) error {
 }
 
 func (a *App) ChangeSeason(identity string, season int) error {
+	_, err := a.ChangeSeasons([]string{identity}, season)
+	return err
+}
+
+func (a *App) ChangeSeasons(identities []string, season int) (int, error) {
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
 	if a.job.Busy || a.album == nil {
-		return fmt.Errorf("当前无法调整季")
+		return 0, fmt.Errorf("当前无法调整季")
 	}
 	season = min(max(0, season), a.settings.SeasonCount)
-	index := -1
-	for position, episode := range a.album.Episodes {
-		if episode.Key == identity || episode.Identity() == identity {
-			index = position
+	selected := make(map[string]bool, len(identities)*2)
+	for _, identity := range identities {
+		if identity != "" {
+			selected[identity] = true
+		}
+	}
+	matched := 0
+	moving := []*core.Episode{}
+	remaining := make([]*core.Episode, 0, len(a.album.Episodes))
+	for _, episode := range a.album.Episodes {
+		if !selected[episode.Key] && !selected[episode.Identity()] {
+			remaining = append(remaining, episode)
+			continue
+		}
+		matched++
+		if episode.Season == season {
+			remaining = append(remaining, episode)
+			continue
+		}
+		episode.Season = season
+		moving = append(moving, episode)
+	}
+	if matched == 0 || len(moving) == 0 {
+		return matched, nil
+	}
+	insertAt := len(remaining)
+	for position, episode := range remaining {
+		if episode.Season > season {
+			insertAt = position
 			break
 		}
 	}
-	if index < 0 || a.album.Episodes[index].Season == season {
-		return nil
-	}
-	moving := a.album.Episodes[index]
-	a.album.Episodes = append(a.album.Episodes[:index], a.album.Episodes[index+1:]...)
-	moving.Season = season
-	insertAt := -1
-	for position, episode := range a.album.Episodes {
-		if episode.Season == season {
-			insertAt = position + 1
-		}
-	}
-	if insertAt < 0 {
-		insertAt = len(a.album.Episodes)
-		for position, episode := range a.album.Episodes {
-			if episode.Season > season {
-				insertAt = position
-				break
-			}
-		}
-	}
-	a.album.Episodes = append(a.album.Episodes, nil)
-	copy(a.album.Episodes[insertAt+1:], a.album.Episodes[insertAt:])
-	a.album.Episodes[insertAt] = moving
+	episodes := make([]*core.Episode, 0, len(a.album.Episodes))
+	episodes = append(episodes, remaining[:insertAt]...)
+	episodes = append(episodes, moving...)
+	episodes = append(episodes, remaining[insertAt:]...)
+	a.album.Episodes = episodes
 	for position, episode := range a.album.Episodes {
 		episode.Order = position
 	}
 	_, err := core.BuildPlan(a.album, a.settings)
-	return err
+	return matched, err
 }
 
 func (a *App) MoveEpisode(identity string, delta int) error {

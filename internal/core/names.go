@@ -39,6 +39,42 @@ func ValidateShowName(name string) (string, error) {
 	return name, nil
 }
 
+func SanitizeVideoFileName(name string) (string, []string) {
+	var cleaned strings.Builder
+	removed := []string{}
+	seen := map[string]bool{}
+	record := func(value string) {
+		if !seen[value] {
+			seen[value] = true
+			removed = append(removed, value)
+		}
+	}
+	for _, char := range name {
+		if char < 32 || char == 127 || strings.ContainsRune(`<>:"/\|?*`, char) || char == '／' || char == '＼' {
+			label := string(char)
+			if char < 32 || char == 127 {
+				label = fmt.Sprintf("U+%04X", char)
+			}
+			record(label)
+			continue
+		}
+		cleaned.WriteRune(char)
+	}
+	result := strings.TrimRight(cleaned.String(), " .")
+	if result != cleaned.String() {
+		record("末尾空格或句点")
+	}
+	extension := filepath.Ext(result)
+	if result == "" || result == "." || result == ".." || strings.TrimSuffix(result, extension) == "" {
+		if extension == "." || extension == ".." {
+			extension = ""
+		}
+		result = "未命名" + extension
+		record("空主文件名已改为未命名")
+	}
+	return result, removed
+}
+
 func ParseShowName(folderName string) (string, string) {
 	raw := folderName
 	if match := bracketPattern.FindStringSubmatch(raw); len(match) > 1 {
@@ -71,6 +107,13 @@ func SeasonFromDir(name string) (int, bool) {
 }
 
 func AddShowPrefix(filename, showName string) string { return showName + "." + filename }
+
+func AddEpisodeCodePrefix(filename, code string) string {
+	if len(filename) > len(code) && strings.EqualFold(filename[:len(code)], code) && filename[len(code)] == '.' {
+		return filename
+	}
+	return code + "." + filename
+}
 
 func AddEpisodePrefix(filename, showName, code string) string {
 	if location := episodeCodePattern.FindStringIndex(filename); location != nil {
@@ -140,7 +183,7 @@ func HasStandardPrefix(filename, original, showName string) bool {
 		return false
 	}
 	prefix := filename[:len(filename)-len(original)]
-	matched, _ := regexp.MatchString(`(?i)^`+regexp.QuoteMeta(showName)+`\.(?:\d{4}\.)?(?:S\d{2}E\d{2,}\.)?$`, prefix)
+	matched, _ := regexp.MatchString(`(?i)^(?:`+regexp.QuoteMeta(showName)+`\.(?:\d{4}\.)?(?:S\d{2}E\d{2,}\.)?|S\d{2}E\d{2,}\.)$`, prefix)
 	return matched
 }
 
@@ -207,4 +250,60 @@ func BaseVideoName(episode *Episode) string {
 		return episode.OriginalVideoName
 	}
 	return episode.Video.Name()
+}
+
+func fitVideoFileName(original, code string, extensionBytes int) (string, int, int) {
+	extension := filepath.Ext(original)
+	prefix := ""
+	body := strings.TrimSuffix(original, extension)
+	if code != "" {
+		prefix = code + "."
+		if len(body) > len(prefix) && strings.EqualFold(body[:len(prefix)], prefix) {
+			body = body[len(prefix):]
+		}
+	}
+	for rounds := 0; ; rounds++ {
+		requiredBytes := len(prefix) + len(body) + extensionBytes
+		if requiredBytes <= 255 {
+			return prefix + body + extension, rounds, requiredBytes
+		}
+		characters := []rune(body)
+		if len(characters) == 0 {
+			return prefix + body + extension, rounds, requiredBytes
+		}
+		keep := len(characters) * 3 / 4
+		if keep == len(characters) {
+			keep--
+		}
+		if keep < 1 && len(characters) > 1 {
+			keep = 1
+		}
+		body = string(characters[:max(0, keep)])
+	}
+}
+
+func EpisodeStorageNames(episode *Episode, showName string) (string, string, string, string, error) {
+	if _, err := ValidateShowName(showName); err != nil {
+		return "", "", "", "", err
+	}
+	original, _, found := StripStandardPrefixes(BaseVideoName(episode), showName)
+	if !found {
+		original = BaseVideoName(episode)
+	}
+	extensionBytes := max(len(filepath.Ext(original)), len(".nfo"))
+	if episode.Cover != nil {
+		extensionBytes = max(extensionBytes, len(filepath.Ext(episode.Cover.Path)))
+	}
+	videoName, rounds, requiredBytes := fitVideoFileName(original, episode.Code(), extensionBytes)
+	note := ""
+	if rounds > 0 {
+		note = fmt.Sprintf("文件名较长：原始主文件名已按每轮保留 75%% 的方式从尾部截断 %d 轮，目标 %d UTF-8 字节（上限 255）", rounds, requiredBytes)
+	}
+	stem := strings.TrimSuffix(videoName, filepath.Ext(videoName))
+	nfoName := stem + ".nfo"
+	coverName := ""
+	if episode.Cover != nil {
+		coverName = stem + filepath.Ext(episode.Cover.Path)
+	}
+	return videoName, nfoName, coverName, note, nil
 }

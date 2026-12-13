@@ -35,11 +35,12 @@ type nativeUI struct {
 	threadAuto        *ui.Signal[bool]
 	settings          *ui.Signal[core.Settings]
 	loadedRoot        string
+	currentAlbum      *core.Album
 	localStatus       *ui.Signal[string]
-	albumCompletion   int
 	lastCompletion    int
 	rows              *ui.Signal[[]episodeRow]
 	selectedKey       *ui.Signal[string]
+	selectedRows      *ui.Set[string]
 	checked           *ui.Signal[map[string]bool]
 	tableLayout       *ui.Signal[ui.TableLayout]
 	tab               *ui.Signal[int]
@@ -59,7 +60,7 @@ type nativeUI struct {
 }
 
 func newNativeUI(app *App) *nativeUI {
-	return &nativeUI{app: app, albumCompletion: -1}
+	return &nativeUI{app: app}
 }
 
 func (u *nativeUI) initSignals() {
@@ -68,7 +69,7 @@ func (u *nativeUI) initSignals() {
 	initialRoot, initialShowName := "", ""
 	initialSeasonCount := max(1, settings.SeasonCount)
 	if snapshot.Album != nil {
-		u.albumCompletion = snapshot.Job.Completion
+		u.currentAlbum = snapshot.Album
 		u.loadedRoot = snapshot.Album.Root
 		initialRoot = snapshot.Album.Root
 		initialShowName = snapshot.Album.ShowName
@@ -84,6 +85,7 @@ func (u *nativeUI) initSignals() {
 	u.localStatus = ui.NewSignal("")
 	u.rows = ui.NewSignalFunc(buildEpisodeRows(snapshot.Album), nil)
 	u.selectedKey = ui.NewSignal("")
+	u.selectedRows = ui.NewSet[string]()
 	u.checked = ui.NewSignalFunc(map[string]bool{}, nil)
 	u.tableLayout = ui.NewSignalFunc(ui.TableLayout{}, ui.TableLayout.Equal)
 	u.tab = ui.NewSignal(0)
@@ -160,7 +162,6 @@ func (u *nativeUI) syncAlbum(snapshot Snapshot) {
 	if snapshot.Album == nil {
 		return
 	}
-	u.albumCompletion = snapshot.Job.Completion
 	u.loadedRoot = snapshot.Album.Root
 	u.settings.Set(cloneSettings(snapshot.Settings))
 	u.root.Set(snapshot.Album.Root)
@@ -175,17 +176,53 @@ func (u *nativeUI) applySnapshot(snapshot Snapshot) {
 	if u.snapshot == nil {
 		return
 	}
-	if snapshot.Album != nil && u.albumCompletion != snapshot.Job.Completion {
-		u.syncAlbum(snapshot)
+	apply := func(snapshot Snapshot) {
+		if snapshot.Album != nil && u.currentAlbum != snapshot.Album {
+			u.syncAlbum(snapshot)
+		}
+		u.currentAlbum = snapshot.Album
+		u.snapshot.Set(snapshot)
+		u.rows.Set(buildEpisodeRows(snapshot.Album))
+		u.reconcileTableState(snapshot.Album)
 	}
-	u.snapshot.Set(snapshot)
-	u.rows.Set(buildEpisodeRows(snapshot.Album))
+	apply(snapshot)
 	if snapshot.Job.Completion != u.lastCompletion {
 		u.lastCompletion = snapshot.Job.Completion
 		u.handleCompletion(snapshot)
-		snapshot = u.app.Snapshot()
-		u.snapshot.Set(snapshot)
-		u.rows.Set(buildEpisodeRows(snapshot.Album))
+		apply(u.app.Snapshot())
+	}
+}
+
+func (u *nativeUI) setCheckedEpisodes(selection map[string]bool) {
+	checked := make(map[string]bool, len(selection))
+	selectedRows := make([]string, 0, len(selection))
+	for _, row := range u.rows.Peek() {
+		if row.episode != nil && selection[row.episode.Key] {
+			checked[row.episode.Key] = true
+			selectedRows = append(selectedRows, row.key)
+		}
+	}
+	u.checked.Set(checked)
+	u.selectedRows.Replace(selectedRows...)
+}
+
+func (u *nativeUI) syncCheckedEpisodes() {
+	checked := map[string]bool{}
+	for _, row := range u.rows.Peek() {
+		if row.episode != nil && u.selectedRows.PeekHas(row.key) {
+			checked[row.episode.Key] = true
+		}
+	}
+	u.setCheckedEpisodes(checked)
+}
+
+func (u *nativeUI) reconcileTableState(album *core.Album) {
+	if album == nil {
+		return
+	}
+	u.setCheckedEpisodes(u.checked.Peek())
+	if key := u.selectedKey.Peek(); key != "" && tableRowByKey(u.rows.Peek(), key) == nil {
+		u.selectedKey.Set("")
 	}
 }
 
@@ -274,7 +311,7 @@ func (u *nativeUI) settingsView() {
 		})
 		ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
 			ui.Text("剧集名").Style(s.Width(66), s.TextAlign(s.End))
-			ui.TextInput(u.showName).Placeholder("生成时用作目录和 SxxEyy 文件名前缀").Label("剧集名").OnChange(func() {
+			ui.TextInput(u.showName).Placeholder("生成时用作专辑目录和 NFO 剧集名").Label("剧集名").OnChange(func() {
 				u.showNameDirty = true
 				u.showNameEdited = time.Now()
 				c := ui.Current()
@@ -428,22 +465,30 @@ func (u *nativeUI) loadAlbum(reset bool, explicitRoot string) {
 		u.resetTable()
 		u.showAlbumDetail.Set(false)
 		u.albumSelectionKey = ""
-		u.checked.Set(map[string]bool{})
+		u.setCheckedEpisodes(map[string]bool{})
 		u.showNameDirty = false
+		u.showName.Set("")
 		u.updateSettings(func(settings *core.Settings) {
+			settings.ShowName = ""
+			settings.ShowNameSet = false
 			settings.PosterSource = ""
 			settings.PosterRemove = false
 			settings.SeasonPosters = map[int]string{}
 			settings.SeasonPosterRemove = nil
 		})
 	}
-	u.albumCompletion = -1
 	u.localStatus.Set("")
 	settings := u.readSettings(false)
+	if reset {
+		settings.ShowName = ""
+		settings.ShowNameSet = false
+	}
 	if err := u.app.Load(root, settings, reset); err != nil {
 		u.localStatus.Set(err.Error())
 		u.showDialog("无法扫描", err.Error())
+		return
 	}
+	u.refresh()
 }
 
 func (u *nativeUI) handleCompletion(snapshot Snapshot) {
@@ -490,9 +535,39 @@ func (u *nativeUI) handleCompletion(snapshot Snapshot) {
 	if summary.Failed > 0 || summary.Cancelled || summary.Skipped > 0 {
 		detail = "部分动作未执行、跳过或失败，请查看运行日志；不能把本次操作视为完整完成。"
 	}
+	if len(summary.Messages) > 0 && (summary.Failed > 0 || summary.Cancelled) {
+		shown := summary.Messages[:min(5, len(summary.Messages))]
+		detail += "\n\n具体原因：\n" + strings.Join(shown, "\n")
+		if len(summary.Messages) > len(shown) {
+			detail += fmt.Sprintf("\n其余 %d 条请查看运行日志。", len(summary.Messages)-len(shown))
+		}
+	}
 	switch job.Kind {
+	case "检查无效记录":
+		if len(summary.Messages) == 0 {
+			u.showDialog("无效记录检查结果", "没有发现可清理的孤立 NFO 或无效恢复记录。")
+			return
+		}
+		shown := summary.Messages[:min(100, len(summary.Messages))]
+		text := job.Message + "\n\n待清理明细：\n" + strings.Join(shown, "\n")
+		if len(summary.Messages) > len(shown) {
+			text += fmt.Sprintf("\n其余 %d 项请查看运行日志中的待清理清单。", len(summary.Messages)-len(shown))
+		}
+		text += "\n\n仅清理上述 NFO 和恢复记录；原始视频文件和原始封面图文件禁止进入清理集合。是否继续？"
+		u.confirmDialog("确认清理无效内容", text, func(yes bool) {
+			if !yes {
+				return
+			}
+			if err := u.app.ApplyCleanup(); err != nil {
+				u.showDialog("无法清理无效记录", err.Error())
+			}
+		})
 	case "生成", "恢复原始目录结构":
 		u.queueDialog(dialogRequest{title: job.Kind + "结果", text: message + "\n\n" + detail + "\n\n将自动重新扫描专辑。", done: func(bool) {
+			u.loadAlbum(false, root)
+		}})
+	case "清理无效记录":
+		u.queueDialog(dialogRequest{title: "无效记录清理结果", text: job.Message + "\n\n将自动重新扫描专辑。", done: func(bool) {
 			u.loadAlbum(false, root)
 		}})
 	case "删除 NFO":

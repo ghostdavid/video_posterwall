@@ -220,6 +220,298 @@ func recoveryMediaPaths(snapshot *recoverySnapshot) map[string]struct{} {
 	return paths
 }
 
+type RecoveryCleanupReport struct {
+	RemovedFiles   int
+	RemovedChanges int
+	RemovedNFOs    int
+	Retained       int
+}
+
+type RecoveryCleanupItem struct {
+	Kind   string
+	Path   string
+	Reason string
+}
+
+type RecoveryCleanupPlan struct {
+	Root       string
+	snapshot   *recoverySnapshot
+	orphanNFOs []string
+	items      []RecoveryCleanupItem
+	report     RecoveryCleanupReport
+}
+
+func (p *RecoveryCleanupPlan) Items() []RecoveryCleanupItem {
+	return append([]RecoveryCleanupItem(nil), p.items...)
+}
+
+func (p *RecoveryCleanupPlan) Report() RecoveryCleanupReport { return p.report }
+
+func recoveryRecordExists(root, relative string) (bool, error) {
+	target, err := recoveryPath(root, relative)
+	if err != nil {
+		return false, err
+	}
+	if _, err = os.Lstat(target); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func retainRecoveryChange(root string, change *recoveryChange) (bool, error) {
+	if len(change.OriginalBytes) > 0 {
+		return true, nil
+	}
+	if change.Kind == "move" {
+		exists, err := recoveryRecordExists(root, change.Source)
+		if err != nil || exists {
+			return exists, err
+		}
+	}
+	return recoveryRecordExists(root, change.Destination)
+}
+
+func cleanupStaleRecoveryRecords(root string, plan *RecoveryCleanupPlan, apply bool) (RecoveryCleanupReport, error) {
+	var report RecoveryCleanupReport
+	root, err := resolvedRoot(root)
+	if err != nil {
+		return report, err
+	}
+	configPath := filepath.Join(root, RecoveryFileName)
+	if _, err = os.Lstat(configPath); err != nil {
+		if os.IsNotExist(err) {
+			return report, nil
+		}
+		return report, err
+	}
+	snapshot, err := loadRecoverySnapshot(root)
+	if err != nil {
+		return report, err
+	}
+	if plan != nil {
+		plan.snapshot = snapshot
+	}
+	for _, batch := range snapshot.Batches {
+		linkedPaths := map[string]bool{}
+		changes := batch.Changes[:0]
+		for _, change := range batch.Changes {
+			retain, err := retainRecoveryChange(root, change)
+			if err != nil {
+				return report, err
+			}
+			if retain {
+				changes = append(changes, change)
+				linkedPaths[strings.ToLower(path.Clean(change.Destination))] = true
+				if change.Kind == "move" {
+					linkedPaths[strings.ToLower(path.Clean(change.Source))] = true
+				}
+				report.Retained++
+			} else {
+				report.RemovedChanges++
+				if plan != nil {
+					plan.items = append(plan.items, RecoveryCleanupItem{Kind: "恢复动作记录", Path: change.Destination, Reason: "来源和目标均不存在，且没有原始字节可恢复"})
+				}
+			}
+		}
+		batch.Changes = changes
+		files := batch.Files[:0]
+		for _, file := range batch.Files {
+			exists, err := recoveryRecordExists(root, file.Path)
+			if err != nil {
+				return report, err
+			}
+			if exists || linkedPaths[strings.ToLower(path.Clean(file.Path))] {
+				files = append(files, file)
+				report.Retained++
+			} else {
+				report.RemovedFiles++
+				if plan != nil {
+					plan.items = append(plan.items, RecoveryCleanupItem{Kind: "恢复文件记录", Path: file.Path, Reason: "文件已不存在，且没有被有效动作引用"})
+				}
+			}
+		}
+		batch.Files = files
+	}
+	removed := report.RemovedFiles + report.RemovedChanges
+	if removed == 0 || !apply {
+		return report, nil
+	}
+	if err = validateRecoverySnapshot(snapshot); err != nil {
+		return report, err
+	}
+	payload, err := json.MarshalIndent(snapshot, "", "  ")
+	if err != nil {
+		return report, err
+	}
+	payload = append(payload, '\n')
+	guard, err := NewWriteGuard(root, map[string]struct{}{pathKey(configPath): {}}, nil, nil, nil)
+	if err != nil {
+		return report, err
+	}
+	if err = guard.WriteBytes(configPath, payload); err != nil {
+		return report, err
+	}
+	return report, nil
+}
+
+func cleanupOrphanEpisodeNFOs(root string, plan *RecoveryCleanupPlan, apply bool) (int, error) {
+	stack := []string{root}
+	var orphans []string
+	for len(stack) > 0 {
+		directory := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			return 0, err
+		}
+		regular := map[string]bool{}
+		videoStems := map[string]bool{}
+		for _, entry := range entries {
+			if entry.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return 0, err
+			}
+			if info.IsDir() {
+				stack = append(stack, filepath.Join(directory, entry.Name()))
+				continue
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			regular[entry.Name()] = true
+			extension := strings.ToLower(filepath.Ext(entry.Name()))
+			if VideoExtensions[extension] {
+				stem := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+				videoStems[strings.ToLower(stem)] = true
+			}
+		}
+		for name := range regular {
+			if !strings.EqualFold(filepath.Ext(name), ".nfo") || strings.EqualFold(name, SeasonNFOName) {
+				continue
+			}
+			if pathKey(directory) == pathKey(root) && strings.EqualFold(name, TVShowName) {
+				continue
+			}
+			stem := strings.TrimSuffix(name, filepath.Ext(name))
+			if videoStems[strings.ToLower(stem)] {
+				continue
+			}
+			orphans = append(orphans, filepath.Join(directory, name))
+		}
+	}
+	sort.Strings(orphans)
+	if plan != nil {
+		for _, target := range orphans {
+			relative, err := filepath.Rel(root, target)
+			if err != nil {
+				return 0, err
+			}
+			plan.orphanNFOs = append(plan.orphanNFOs, target)
+			plan.items = append(plan.items, RecoveryCleanupItem{Kind: "孤立 NFO", Path: filepath.ToSlash(relative), Reason: "同目录没有同名视频，XML 内容不影响清理判定"})
+		}
+	}
+	if len(orphans) == 0 || !apply {
+		return len(orphans), nil
+	}
+	writable := map[string]struct{}{}
+	for _, target := range orphans {
+		writable[pathKey(target)] = struct{}{}
+	}
+	guard, err := NewWriteGuard(root, writable, nil, nil, nil)
+	if err != nil {
+		return 0, err
+	}
+	for _, target := range orphans {
+		if err = guard.Unlink(target); err != nil {
+			return 0, err
+		}
+	}
+	return len(orphans), nil
+}
+
+func PrepareStaleRecovery(root string) (*RecoveryCleanupPlan, error) {
+	root, err := resolvedRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	plan := &RecoveryCleanupPlan{Root: root}
+	report, err := cleanupStaleRecoveryRecords(root, plan, false)
+	if err != nil {
+		return nil, err
+	}
+	report.RemovedNFOs, err = cleanupOrphanEpisodeNFOs(root, plan, false)
+	if err != nil {
+		return nil, err
+	}
+	plan.report = report
+	return plan, nil
+}
+
+func (p *RecoveryCleanupPlan) Apply() (RecoveryCleanupReport, error) {
+	report := p.report
+	if p.snapshot != nil && report.RemovedFiles+report.RemovedChanges > 0 {
+		if err := validateRecoverySnapshot(p.snapshot); err != nil {
+			return report, err
+		}
+		payload, err := json.MarshalIndent(p.snapshot, "", "  ")
+		if err != nil {
+			return report, err
+		}
+		payload = append(payload, '\n')
+		configPath := filepath.Join(p.Root, RecoveryFileName)
+		guard, err := NewWriteGuard(p.Root, map[string]struct{}{pathKey(configPath): {}}, nil, nil, nil)
+		if err != nil {
+			return report, err
+		}
+		if err = guard.WriteBytes(configPath, payload); err != nil {
+			return report, err
+		}
+	}
+	if len(p.orphanNFOs) > 0 {
+		writable := map[string]struct{}{}
+		for _, target := range p.orphanNFOs {
+			extension := strings.ToLower(filepath.Ext(target))
+			if extension != ".nfo" || VideoExtensions[extension] || ImageExtensions[extension] {
+				return report, fmt.Errorf("清理计划包含禁止删除的非 NFO 文件：%s", target)
+			}
+			writable[pathKey(target)] = struct{}{}
+		}
+		guard, err := NewWriteGuard(p.Root, writable, nil, nil, nil)
+		if err != nil {
+			return report, err
+		}
+		removed := 0
+		for _, target := range p.orphanNFOs {
+			if _, err = os.Lstat(target); err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return report, fmt.Errorf("检查待清理 NFO 失败：%s：%w", target, err)
+			}
+			if err = guard.Unlink(target); err != nil {
+				return report, fmt.Errorf("删除孤立 NFO 失败：%s：%w", target, err)
+			}
+			removed++
+		}
+		report.RemovedNFOs = removed
+	}
+	return report, nil
+}
+
+func CleanupStaleRecovery(root string) (RecoveryCleanupReport, error) {
+	plan, err := PrepareStaleRecovery(root)
+	if err != nil {
+		return RecoveryCleanupReport{}, err
+	}
+	return plan.Apply()
+}
+
 func loadRecoverySnapshot(root string) (*recoverySnapshot, error) {
 	path := filepath.Join(root, RecoveryFileName)
 	info, err := os.Stat(path)

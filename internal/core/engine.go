@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -47,6 +48,48 @@ type actionResult struct {
 	action    *Action
 	err       error
 	cancelled bool
+	newWrite  bool
+}
+
+func rollbackFailedGroups(failedGroups map[string]bool, newWrites, completedMoves map[string][]*Action, guard *WriteGuard, summary *JobSummary, log LogFunc) {
+	for group := range failedGroups {
+		for _, action := range newWrites[group] {
+			if !fileExists(action.Dst) {
+				continue
+			}
+			payload, err := guard.ReadBytes(action.Dst)
+			if err == nil && !bytes.Equal(payload, action.Data) {
+				err = fmt.Errorf("文件已被外部修改，未自动删除")
+			}
+			if err == nil {
+				err = guard.Unlink(action.Dst)
+			}
+			if err != nil {
+				summary.Failed++
+				message := "清理失败条目新建 NFO 失败：" + action.Dst + "：" + err.Error()
+				summary.Messages = append(summary.Messages, message)
+				if log != nil {
+					log(message)
+				}
+			}
+		}
+		moves := completedMoves[group]
+		for index := len(moves) - 1; index >= 0; index-- {
+			action := moves[index]
+			if err := guard.Move(action.Dst, action.Src); err != nil {
+				summary.Failed++
+				message := "失败条目回退失败：" + action.Dst + " -> " + action.Src + "：" + err.Error()
+				summary.Messages = append(summary.Messages, message)
+				if log != nil {
+					log(message)
+				}
+				continue
+			}
+			if log != nil {
+				log("条目处理失败，已移回原始位置：" + action.Src)
+			}
+		}
+	}
 }
 
 func (e *Engine) RunGeneration(ctx context.Context, album *Album, actions []*Action, threads int, log LogFunc, progress ProgressFunc) JobSummary {
@@ -92,6 +135,8 @@ func (e *Engine) RunActions(ctx context.Context, name string, album *Album, acti
 	}
 	sort.Ints(orderedPhases)
 	failedGroups := map[string]bool{}
+	newWrites := map[string][]*Action{}
+	completedMoves := map[string][]*Action{}
 	skippedDuringRun := 0
 	abort := false
 	for _, phase := range orderedPhases {
@@ -143,7 +188,8 @@ func (e *Engine) RunActions(ctx context.Context, name string, album *Album, acti
 					results <- actionResult{action: action, cancelled: true}
 					return
 				}
-				results <- actionResult{action: action, err: applyAction(action, guard)}
+				newWrite := action.Group != "" && (action.Kind == "write" || action.Kind == "write_bytes") && !fileExists(action.Dst)
+				results <- actionResult{action: action, err: applyAction(action, guard), newWrite: newWrite}
 			}(action)
 		}
 		wait.Wait()
@@ -168,6 +214,14 @@ func (e *Engine) RunActions(ctx context.Context, name string, album *Album, acti
 				if action.Kind == "rename_root" {
 					album.Root = action.Dst
 				}
+				if action.Group != "" {
+					if result.newWrite {
+						newWrites[action.Group] = append(newWrites[action.Group], action)
+					}
+					if action.Kind == "move" {
+						completedMoves[action.Group] = append(completedMoves[action.Group], action)
+					}
+				}
 				summary.OK++
 			}
 			processed := summary.OK + summary.Failed + skippedDuringRun
@@ -187,6 +241,7 @@ func (e *Engine) RunActions(ctx context.Context, name string, album *Album, acti
 		}
 	}
 	summary.Skipped = len(actions) - summary.OK - summary.Failed
+	rollbackFailedGroups(failedGroups, newWrites, completedMoves, guard, &summary, log)
 	summary.Root = album.Root
 	if log != nil {
 		log(fmt.Sprintf("%s结束：成功 %d，失败 %d", name, summary.OK, summary.Failed))

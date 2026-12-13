@@ -58,6 +58,16 @@ func episodeSeasonText(season int) string {
 	return strconv.Itoa(season)
 }
 
+func episodeSeasonOptions(seasonCount int) []string {
+	seasonCount = min(99, max(1, seasonCount))
+	options := make([]string, 1, seasonCount+1)
+	options[0] = "未分配"
+	for season := 1; season <= seasonCount; season++ {
+		options = append(options, strconv.Itoa(season))
+	}
+	return options
+}
+
 func episodeNumberText(number int) string {
 	if number == 0 {
 		return "—"
@@ -67,6 +77,9 @@ func episodeNumberText(number int) string {
 
 func episodeStatus(episode *core.Episode) string {
 	status := firstValue(episode.Status, "待处理") + "｜" + episode.IssueText()
+	if episode.StorageNote != "" {
+		status += "｜" + episode.StorageNote
+	}
 	if episode.Fingerprint != "" {
 		status += "｜指纹 " + episode.Fingerprint[:min(8, len(episode.Fingerprint))]
 	}
@@ -137,10 +150,10 @@ func (u *nativeUI) episodePanel() {
 				for _, episode := range album.Episodes {
 					checked[episode.Key] = true
 				}
-				u.checked.Set(checked)
+				u.setCheckedEpisodes(checked)
 			})
 			ui.Button("清空选择").Disabled(u.albumUnavailable).OnClick(func() {
-				u.checked.Set(map[string]bool{})
+				u.setCheckedEpisodes(map[string]bool{})
 			})
 			ui.Button("上移").Disabled(u.albumUnavailable).OnClick(func() {
 				u.moveSelected(-1)
@@ -149,9 +162,12 @@ func (u *nativeUI) episodePanel() {
 				u.moveSelected(1)
 			})
 			ui.Button("刷新列表").Disabled(u.albumUnavailable).OnClick(func() {
+				u.refresh()
 				album := u.snapshot.Peek().Album
-				u.rows.Set(buildEpisodeRows(album))
 				u.localStatus.Set(fmt.Sprintf("列表已刷新：%d 个条目 / %d 季（未扫描磁盘）", len(album.Episodes), album.SeasonCount))
+			})
+			ui.Button("清理无效记录…").Disabled(u.albumUnavailable).OnClick(func() {
+				u.cleanupStaleRecords()
 			})
 			ui.Button("删除所选 NFO").Style(s.TextColor(s.Palette.Danger)).Disabled(u.albumUnavailable).OnClick(func() {
 				u.deleteSelectedNFOs()
@@ -186,9 +202,10 @@ func (u *nativeUI) episodePanel() {
 			}
 			table := ui.Table(rows, func(row episodeRow) string { return row.key }, u.episodeTableColumns(rows), func(row episodeRow, col int) {
 				u.episodeCell(row, col)
-			}).Columns(u.tableLayout).VirtualColumns().RowHeight(34).Select(u.selectedKey).KeepScrollbars(true)
+			}).Columns(u.tableLayout).VirtualColumns().RowHeight(34).Select(u.selectedKey).SelectMany(u.selectedRows).KeepScrollbars(true)
 			table.Rows.KeepAccent()
-			table.Style(s.Grow(1)).Disabled(u.busyBinding).OnChange(func() {
+			table.Style(s.Grow(1)).Tooltip("单击选择；Ctrl+单击切换选择；Shift+单击连续选择；Ctrl+A 全选").Disabled(u.busyBinding).OnChange(func() {
+				u.syncCheckedEpisodes()
 				u.showAlbumDetail.Set(false)
 				u.albumSelectionKey = ""
 			})
@@ -208,6 +225,9 @@ func (u *nativeUI) episodeCell(item episodeRow, col int) {
 	switch col {
 	case 0:
 		checked := ui.NewSignal(u.checked.Peek()[episode.Key])
+		ui.Watch(func() bool { return u.checked.Get()[episode.Key] }, func(value, _ bool) {
+			checked.Set(value)
+		})
 		ui.Checkbox(checked, "").Key("check:" + episode.Key).Label("选择 " + episode.Title).OnChange(func() {
 			values := u.checked.Peek()
 			updated := make(map[string]bool, len(values)+1)
@@ -215,15 +235,11 @@ func (u *nativeUI) episodeCell(item episodeRow, col int) {
 				updated[key] = value
 			}
 			updated[episode.Key] = checked.Peek()
-			u.checked.Set(updated)
+			u.setCheckedEpisodes(updated)
 		})
 	case 1:
 		choice := ui.NewSignal(episodeSeasonText(episode.Season))
-		options := make([]string, 1, min(99, max(1, int(u.seasonCount.Peek())))+1)
-		options[0] = "未分配"
-		for season := 1; season <= min(99, max(1, int(u.seasonCount.Peek()))); season++ {
-			options = append(options, strconv.Itoa(season))
-		}
+		options := episodeSeasonOptions(int(u.seasonCount.Peek()))
 		ui.Select(choice, options).Key("season:"+episode.Key).Label("调整 "+episode.Title+" 的季").OnChange(func() {
 			season := 0
 			var err error
@@ -233,7 +249,7 @@ func (u *nativeUI) episodeCell(item episodeRow, col int) {
 			if err == nil {
 				u.changeSeason(episode.Key, season)
 			}
-		}).Style(s.MinWidth(0), s.Width(episodeSeasonSelectWidth))
+		}).Style(s.MinWidth(0), s.Width(episodeSeasonSelectWidth), s.TextColor(s.Palette.Text)).Tooltip("多选时，修改任一选中行的季会同步修改所有选中条目")
 	case 2:
 		nativeCellText(episodeNumberText(episode.EpisodeNo), false, false)
 	case 3:
@@ -497,7 +513,20 @@ func episodeDetails(album *core.Album, episode *core.Episode) []detailField {
 		runtime = fmt.Sprintf("%d 分钟", max(1, int(episode.Video.Duration/60+0.5)))
 	}
 	nfoPath := firstValue(episode.NFOPath, "—")
-	if episode.Season == 0 {
+	targetVideo := firstValue(episode.StorageVideoName, core.BaseVideoName(episode))
+	namingNote := "未分配季：使用清理或截断后的文件名，不生成单集 NFO"
+	if episode.StorageNote != "" {
+		namingNote = episode.StorageNote
+	}
+	if episode.Season > 0 {
+		var err error
+		targetVideo, _, _, namingNote, err = core.EpisodeStorageNames(episode, album.ShowName)
+		if err != nil {
+			namingNote = "命名检查失败：" + err.Error()
+		} else if namingNote == "" {
+			namingNote = "符合统一格式：SxxEyy.原始文件名"
+		}
+	} else {
 		nfoPath = "不生成（未分配季）"
 	}
 	return []detailField{
@@ -505,7 +534,8 @@ func episodeDetails(album *core.Album, episode *core.Episode) []detailField {
 		{"剧集关联 ID", firstValue(album.SeriesID, "待生成")}, {"单集 ID", firstValue(episode.PersistentID, episode.NFOFields["id"], "待分配季后生成")},
 		{"季 / season", episodeSeasonText(episode.Season)}, {"集 / episode", episodeNumberText(episode.EpisodeNo)}, {"时长 / runtime", runtime},
 		{"封面（本地同名图）", fileNameOrNone(episode.Cover)}, {"原始视频名", firstValue(episode.OriginalVideoName, "—")},
-		{"视频文件", fileName(episode.Video)}, {"视频信息", fileSummary(episode.Video)}, {"封面信息", fileSummary(episode.Cover)},
+		{"视频文件", fileName(episode.Video)}, {"生成视频文件名", targetVideo}, {"命名检查", namingNote},
+		{"视频信息", fileSummary(episode.Video)}, {"封面信息", fileSummary(episode.Cover)},
 		{"目标季目录", firstValue(episode.SeasonDir, "—")}, {"NFO 文件", nfoPath},
 		{"磁盘上已有 NFO", firstValue(episode.ExistingNFOPath, "无")}, {"已有 NFO 标题", firstValue(episode.NFOFields["title"], "—")},
 		{"已有 NFO 季 / 集", firstValue(episode.NFOFields["season"], "—") + " / " + firstValue(episode.NFOFields["episode"], "—")},

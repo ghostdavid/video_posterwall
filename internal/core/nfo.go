@@ -339,6 +339,9 @@ func updateFileInfo(root *xmlNode, episode *Episode) {
 		original = info.Name()
 	}
 	root.SetChildText("original_filename", original)
+	if episode.StorageVideoName != "" {
+		root.SetChildText("storage_filename", episode.StorageVideoName)
+	}
 	stream := [][2]string{}
 	if info.Codec != "" {
 		stream = append(stream, [2]string{"codec", info.Codec})
@@ -426,7 +429,7 @@ func ParseNFO(text string) map[string]string {
 		return map[string]string{"_error": "XML 解析失败：" + err.Error()}
 	}
 	fields := map[string]string{"_root": root.Name.Local}
-	for _, tag := range []string{"title", "originaltitle", "showtitle", "season", "episode", "seasonnumber", "seasonname", "sorttitle", "runtime", "plot", "original_filename", "thumb", "id", "tmdbid", "tvdbid", "episodeguide"} {
+	for _, tag := range []string{"title", "originaltitle", "showtitle", "season", "episode", "seasonnumber", "seasonname", "sorttitle", "runtime", "plot", "original_filename", "storage_filename", "thumb", "id", "tmdbid", "tvdbid", "episodeguide"} {
 		if value := root.ChildText(tag); value != "" {
 			fields[tag] = value
 		}

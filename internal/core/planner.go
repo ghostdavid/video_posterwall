@@ -21,6 +21,7 @@ func nameVariants(episode *Episode, baseName, showName string) map[string]struct
 	result := map[string]struct{}{baseName: {}, AddShowPrefix(baseName, showName): {}}
 	if episode.Season > 0 {
 		result[AddEpisodePrefix(baseName, showName, episode.Code())] = struct{}{}
+		result[AddEpisodeCodePrefix(baseName, episode.Code())] = struct{}{}
 		if standard, err := AddStandardPrefix(baseName, showName, episode.Code()); err == nil {
 			result[standard] = struct{}{}
 		}
@@ -341,22 +342,58 @@ func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
 	}
 	seasonDirs := buildWhitelists(album)
 	existingByEpisode := map[*Episode]string{}
+	storageVideos := map[*Episode]string{}
+	storageCovers := map[*Episode]string{}
 	builder := &planBuilder{album: album, seen: map[string]struct{}{}}
 	for _, episode := range album.Episodes {
 		episode.SeasonDir = seasonDirs[episode.Season]
 		episode.Title = strings.TrimSuffix(BaseVideoName(episode), filepath.Ext(BaseVideoName(episode)))
+		episode.StorageNote = ""
+		episode.StorageVideoName = ""
+		storageVideos[episode] = BaseVideoName(episode)
+		storageCovers[episode] = BaseCoverName(episode)
 		if episode.Season == 0 {
 			episode.SeasonDir = album.Root
 			episode.NFOPath = ""
+			extensionBytes := max(len(filepath.Ext(BaseVideoName(episode))), len(".nfo"))
+			if episode.Cover != nil {
+				extensionBytes = max(extensionBytes, len(filepath.Ext(episode.Cover.Path)))
+			}
+			videoName, rounds, requiredBytes := fitVideoFileName(BaseVideoName(episode), "", extensionBytes)
+			storageVideos[episode] = videoName
+			episode.StorageVideoName = videoName
+			if episode.Cover != nil {
+				stem := strings.TrimSuffix(videoName, filepath.Ext(videoName))
+				storageCovers[episode] = stem + filepath.Ext(episode.Cover.Path)
+			}
+			if rounds > 0 {
+				episode.StorageNote = fmt.Sprintf("文件名较长：原始主文件名已按每轮保留 75%% 的方式从尾部截断 %d 轮，目标 %d UTF-8 字节（上限 255），未分配季", rounds, requiredBytes)
+			}
+			album.mediaPaths[pathKey(filepath.Join(episode.SeasonDir, videoName))] = struct{}{}
+			if storageCovers[episode] != "" {
+				album.mediaPaths[pathKey(filepath.Join(episode.SeasonDir, storageCovers[episode]))] = struct{}{}
+			}
 			episode.Status = "未分配季"
 			existingByEpisode[episode] = episode.ExistingNFOText
 			continue
 		}
-		nfoName, err := AddStandardPrefix(BaseNFOName(episode), album.ShowName, episode.Code())
+		videoName, nfoName, coverName, note, err := EpisodeStorageNames(episode, album.ShowName)
 		if err != nil {
 			return nil, err
 		}
+		episodePrefix := episode.Code() + "."
+		if note == "" && (len(videoName) <= len(episodePrefix) || !strings.EqualFold(videoName[:len(episodePrefix)], episodePrefix)) {
+			return nil, fmt.Errorf("命名检查失败：%s 的目标名 %s 未包含季集号，且没有长文件名兼容原因", episode.Video.Name(), videoName)
+		}
+		storageVideos[episode], storageCovers[episode] = videoName, coverName
+		episode.StorageVideoName = videoName
+		episode.StorageNote = note
 		episode.NFOPath = filepath.Join(episode.SeasonDir, nfoName)
+		album.writableFiles[pathKey(episode.NFOPath)] = struct{}{}
+		album.mediaPaths[pathKey(filepath.Join(episode.SeasonDir, videoName))] = struct{}{}
+		if coverName != "" {
+			album.mediaPaths[pathKey(filepath.Join(episode.SeasonDir, coverName))] = struct{}{}
+		}
 		existing, found, readErr := readTextFile(episode.NFOPath)
 		if readErr != nil {
 			return nil, fmt.Errorf("读取单集 NFO 失败：%w", readErr)
@@ -488,18 +525,16 @@ func BuildPlan(album *Album, settings Settings) ([]*Action, error) {
 	}
 	for index, episode := range album.Episodes {
 		group := fmt.Sprintf("episode:%d", index)
-		videoName := BaseVideoName(episode)
+		videoName := storageVideos[episode]
 		videoDescription := "取消分季：将视频移回专辑根目录并恢复原名 " + episode.Video.Name()
 		if episode.Season > 0 {
-			videoName, _ = AddStandardPrefix(videoName, album.ShowName, episode.Code())
 			videoDescription = fmt.Sprintf("第 %d 季：移动/重命名视频 %s", episode.Season, episode.Video.Name())
 		}
 		videoMoves[index] = builder.add(phaseMove, "move", filepath.Join(episode.SeasonDir, videoName), episode.Video.Path, nil, videoDescription, group)
 		if episode.Cover != nil {
-			coverName := BaseCoverName(episode)
+			coverName := storageCovers[episode]
 			coverDescription := "取消分季：将同名封面移回专辑根目录并恢复原名 " + episode.Cover.Name()
 			if episode.Season > 0 {
-				coverName, _ = AddStandardPrefix(coverName, album.ShowName, episode.Code())
 				coverDescription = fmt.Sprintf("第 %d 季：移动/重命名封面 %s", episode.Season, episode.Cover.Name())
 			}
 			coverMoves[index] = builder.add(phaseMove, "move", filepath.Join(episode.SeasonDir, coverName), episode.Cover.Path, nil, coverDescription, group)
