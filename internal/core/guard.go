@@ -154,6 +154,9 @@ func (g *WriteGuard) Unlink(path string) error {
 		if os.IsNotExist(err) {
 			return nil
 		}
+		if isInvalidPathError(err) {
+			return deleteFile(target)
+		}
 		return err
 	}
 	if !info.Mode().IsRegular() {

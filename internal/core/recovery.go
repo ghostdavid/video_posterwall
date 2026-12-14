@@ -250,10 +250,13 @@ func (p *RecoveryCleanupPlan) Report() RecoveryCleanupReport { return p.report }
 func recoveryRecordExists(root, relative string) (bool, error) {
 	target, err := recoveryPath(root, relative)
 	if err != nil {
+		if os.IsNotExist(err) || isInvalidPathError(err) {
+			return false, nil
+		}
 		return false, err
 	}
 	if _, err = os.Lstat(target); err != nil {
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) || isInvalidPathError(err) {
 			return false, nil
 		}
 		return false, err
@@ -373,15 +376,11 @@ func cleanupOrphanEpisodeNFOs(root string, plan *RecoveryCleanupPlan, apply bool
 			if entry.Type()&os.ModeSymlink != 0 {
 				continue
 			}
-			info, err := entry.Info()
-			if err != nil {
-				return 0, err
-			}
-			if info.IsDir() {
+			if entry.IsDir() {
 				stack = append(stack, filepath.Join(directory, entry.Name()))
 				continue
 			}
-			if !info.Mode().IsRegular() {
+			if !entry.Type().IsRegular() {
 				continue
 			}
 			regular[entry.Name()] = true
@@ -443,11 +442,11 @@ func PrepareStaleRecovery(root string) (*RecoveryCleanupPlan, error) {
 	plan := &RecoveryCleanupPlan{Root: root}
 	report, err := cleanupStaleRecoveryRecords(root, plan, false)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("检查恢复配置关联失败：%w", err)
 	}
 	report.RemovedNFOs, err = cleanupOrphanEpisodeNFOs(root, plan, false)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("扫描孤立 NFO 失败：%w", err)
 	}
 	plan.report = report
 	return plan, nil
@@ -492,7 +491,9 @@ func (p *RecoveryCleanupPlan) Apply() (RecoveryCleanupReport, error) {
 				if os.IsNotExist(err) {
 					continue
 				}
-				return report, fmt.Errorf("检查待清理 NFO 失败：%s：%w", target, err)
+				if !isInvalidPathError(err) {
+					return report, fmt.Errorf("检查待清理 NFO 失败：%s：%w", target, err)
+				}
 			}
 			if err = guard.Unlink(target); err != nil {
 				return report, fmt.Errorf("删除孤立 NFO 失败：%s：%w", target, err)

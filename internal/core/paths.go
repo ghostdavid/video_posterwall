@@ -62,7 +62,7 @@ func resolvedInside(root, path string) (string, error) {
 			}
 			break
 		}
-		if !os.IsNotExist(err) {
+		if !os.IsNotExist(err) && !isInvalidPathError(err) {
 			return "", err
 		}
 		parent := filepath.Dir(candidate)

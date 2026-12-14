@@ -3,6 +3,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +20,8 @@ type fileRenameInfo struct {
 	FileNameLength  uint32
 	FileName        [1]uint16
 }
+
+func isInvalidPathError(err error) bool { return errors.Is(err, windows.ERROR_INVALID_NAME) }
 
 func extendedMovePath(path string) (string, error) {
 	absolute, err := filepath.Abs(path)

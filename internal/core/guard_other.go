@@ -26,4 +26,6 @@ func replaceAtomic(source, destination string) error { return os.Rename(source, 
 
 func deleteFile(path string) error { return os.Remove(path) }
 
+func isInvalidPathError(error) bool { return false }
+
 func accessTime(info os.FileInfo) int64 { return info.ModTime().UnixNano() }
