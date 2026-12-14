@@ -3,7 +3,7 @@
 ## 概况与交付
 
 - 软件英文名为 `video_posterwall`，中文显示名为“视频专辑海报墙生成器”，GUI 为 MyGo 原生 UI。
-- 当前版本 `v2.9.9`，统一由 `internal/core/models.go` 的 `AppVersion` 提供，并同步 `mygo.json` 的 `version` 与 `build/windows/info.json`；Windows 版本资源使用中性键 `0000`，显式设置固定及字符串形式的四位文件/产品版本。
+- 当前版本 `v2.9.9`，统一由 `internal/core/models.go` 的 `AppVersion` 提供，并同步 `mygo.json` 的 `version`、`build/windows/info.json` 与 `build/windows/app.exe.manifest`；Windows 版本资源使用中性键 `0000`，`info.json` 显式设置固定及字符串形式的四位文件/产品版本，manifest 的 `assemblyIdentity` 使用对应四位版本。
 - Windows 11 64 位桌面程序，Go 后端 + MyGo 1.0.0-beta.11 原生 UI（Direct3D 11）；不依赖 Python、Qt、ffprobe、FFmpeg、Node.js 或 WebView2。
 - 构建与交付遵循用户全局约定；只有用户明确要求公开版时才执行 `build_exe.bat --clean`，日常构建不得生成公开产物。
 - 项目使用 CC BY-NC-SA 4.0，正式条款见 `LICENSE`。
@@ -42,7 +42,7 @@
 - MyGo 界面使用 GPU 绘制，但封面指纹固定由 Go CPU 多线程计算；不得把界面绘制或不可用 GPU 显示为指纹加速成功。
 - 原生界面保留可见滚动条、黑底日志、可拖动分隔条、二次确认和写盘后自动重扫；系统文件选择器由 MyGo 原生对话框提供。
 - `licenses.go` 将项目 `LICENSE` 与 `third_party_licenses/` 嵌入程序，右下角“关于”按钮按文字测量宽度；其原生模态对话框标题为“关于”，正文首行显示当前版本，第二行显示“以下是许可证和第三方调用声明”，随后提供可选择、可滚动的完整声明，保持单 EXE 交付时的许可可获取性。
-- 两种构建均由 `goversioninfo` 生成 Windows 资源，再通过带 `mygo_nowebview` 标签的 `go build` 排除 WebView2；构建入口按模式选择交付位置，日常构建不写公开产物路径。
+- 两种构建均由 `goversioninfo` 生成 Windows 资源，再通过带 `mygo_nowebview` 标签以及 `-trimpath -ldflags="-H=windowsgui -s -w"` 参数的 `go build` 排除 WebView2；构建入口按模式选择交付位置，日常构建不写公开产物路径。
 
 ## 资料地图
 

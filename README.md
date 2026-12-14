@@ -137,16 +137,22 @@ MyGo 使用 Direct3D 11 绘制原生界面，但封面指纹固定由 Go CPU 多
 build_exe.bat --clean
 ```
 
-`mygo.json` 与 `internal/core/models.go` 同步记录应用版本；`build/windows/info.json` 显式记录四位文件/产品版本和中性 `0000` 字符串键。构建脚本通过 `goversioninfo` 将版本、应用名称、版权、图标和 manifest 写入可执行文件，再调用带 `mygo_nowebview` 标签的 `go build` 编译 MyGo 原生程序。
+`mygo.json` 与 `internal/core/models.go` 同步记录应用版本；`build/windows/info.json` 显式记录四位文件/产品版本和中性 `0000` 字符串键，`build/windows/app.exe.manifest` 的 `assemblyIdentity` 使用对应四位版本。构建脚本校验 `info.json` 与 `AppVersion` 一致，通过 `goversioninfo` 将版本、应用名称、版权、图标和 manifest 写入可执行文件，再调用带 `mygo_nowebview` 标签以及 `-trimpath -ldflags="-H=windowsgui -s -w"` 参数的 `go build` 编译 MyGo 原生程序。
 
 MyGo 原生版是单 EXE 程序，不启动或依赖 WebView2，无需前端资源目录。项目 `LICENSE` 和 `third_party_licenses/` 中的许可声明由 `licenses.go` 嵌入程序，可通过主界面右下角的 **关于** 查看当前版本及以下许可证和第三方调用声明，许可内容支持滚动查看和选择复制。
 
-开发检查：
+开发检查（Windows 命令行）：
 
 ```bat
-go test ./...
-go tool mygo vet
+go mod verify
+go mod tidy -diff
+go tool mygo vet .
+go vet -tags mygo_nowebview ./...
+set "CGO_ENABLED=0"
+go test -tags mygo_nowebview ./...
 ```
+
+同时应对全部 Go 文件运行 `gofmt` 检查，并用 `git diff --check` 检查空白错误。没有 `_test.go` 文件时，`go test` 用于验证全包编译；这不替代真实窗口和媒体库验收。
 
 ## 10. 项目结构
 
@@ -154,6 +160,7 @@ go tool mygo vet
 app.go                     专辑状态、串行后台任务、进度和日志
 main.go                    MyGo 窗口、生命周期和后台刷新
 native_ui.go               主布局、设置、扫描和任务完成处理
+native_titlebar.go         应用内标题栏、窗口图标和拖动
 native_table.go            虚拟化表格、详情、季封面和日志
 native_actions.go          生成、持久化恢复、删除和顺序调整
 native_dialog.go           原生模态确认、关闭保护和系统文件选择器
