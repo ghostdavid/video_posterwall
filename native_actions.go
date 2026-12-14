@@ -19,8 +19,14 @@ func (u *nativeUI) generateWithPosterCheck(checkPoster bool) {
 	}
 	if checkPoster {
 		info, source, _ := u.albumPoster(album)
+		reason := ""
 		if source == "" || !fileExists(source) {
-			u.confirmDialog("未设置专辑封面", "当前没有可用的专辑封面图（"+info+"）。生成后专辑将没有 poster.jpg。\n\n选择“否”可返回设置封面；选择“是”将继续生成且不设置专辑封面。是否继续？", func(yes bool) {
+			reason = info
+		} else if _, err := core.PosterBytes(source); err != nil {
+			reason = "封面读取或转换失败：" + err.Error()
+		}
+		if reason != "" {
+			u.confirmDialog("未设置专辑封面", "当前没有可用的专辑封面图（"+reason+"）。生成后专辑将没有 poster.jpg。\n\n选择“否”可返回设置封面；选择“是”将继续生成且不设置专辑封面。是否继续？", func(yes bool) {
 				if yes {
 					u.generateWithPosterCheck(false)
 				}

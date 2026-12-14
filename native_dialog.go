@@ -132,9 +132,10 @@ func (u *nativeUI) chooseDirectory() {
 		return
 	}
 	u.pickerBusy.Set(true)
+	defaultPath := strings.TrimSpace(u.root.Peek())
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent: u.window, Title: "选择视频专辑文件夹", DefaultPath: strings.TrimSpace(u.root.Peek()), Directory: true,
+			Parent: u.window, Title: "选择视频专辑文件夹", DefaultPath: defaultPath, Directory: true,
 		})
 		u.window.Update(func() {
 			u.pickerBusy.Set(false)
@@ -155,9 +156,10 @@ func (u *nativeUI) chooseImage(done func(string)) {
 		return
 	}
 	u.pickerBusy.Set(true)
+	defaultPath := strings.TrimSpace(u.root.Peek())
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent: u.window, Title: "选择封面图片", DefaultPath: strings.TrimSpace(u.root.Peek()),
+			Parent: u.window, Title: "选择封面图片", DefaultPath: defaultPath,
 			Filters: []mygo.FileFilter{{Name: "图片文件", Extensions: []string{
 				"jpg", "jpeg", "jpe", "jfif", "png", "webp", "bmp", "gif", "tif", "tiff", "tbn", "avif", "heic", "heif", "ico",
 			}}},
